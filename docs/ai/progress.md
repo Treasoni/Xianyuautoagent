@@ -8,6 +8,8 @@ T-02 已完成 M1–M7 本地候选版开发、自动化验收及操作说明。
 
 T-03 已按授权核查首版提交范围。main 分支同步范围为业务代码、测试、配置样例、构建脚本与文档，使用 GitHub 隐私邮箱。
 
+T-04 已增加[图文使用手册](../user-guide.md)与 15 张模拟环境截图，并在 README 放置入口。仓库同时提供[离线网页版](../Yuban-Guide.html)和 [PDF 打印版](../../output/pdf/Yuban-Guide.pdf)。
+
 ## 正在进行
 
 参见[任务表](tasks.md)。交接时关联任务编号与实际改动。
@@ -21,6 +23,10 @@ T-01 执行 `py -3 .ai/agent.py doctor` 和 `py -3 .ai/agent.py check` 均通过
 T-02 已执行 `py -3 .ai/agent.py verify --run development T-02`，五项通过。后端 49 项，前端 16 项，类型与生产构建、打包静态检查、浏览器交易与后台流程通过。独立源码包安装及 Windows 解压运行通过。详见[验收记录](acceptance.md)。
 
 T-03 提交前重跑 `py -3 .ai/agent.py verify`，五项通过。核对 63 个文件的索引内容，使用 detect-secrets 1.5.0 离线扫描并人工检查命中项。命中内容包括合成测试数据和登录表单字段，未发现真实凭据或私人文件。已检查 `git check-ignore`、`git diff --cached --check` 及远程分支起点。
+
+T-04 用已打包的 Windows 程序、独立临时数据库与 Playwright 核实第 01–07 节的主要流程，以及库存不足、补货、模拟回执超时和外发预览。自建季卡连续四次议价实测为 29、28、27、27 元。离线手册在 320、390、1340 像素宽度下无整页横向溢出，目录、图片放大和阅读进度有效。使用 pdftoppm 和 pypdf 检查 21 页 PDF、中文文字和 41 个内部链接。真实外发和 Docker 仍未实测。
+
+T-05 逐张检查了 15 张截图及其元数据，核对手册正文、离线网页与 PDF 中的演练数据。清除 PDF 生成环境和时间信息后，用 pdftoppm 逐页比对 21 页渲染结果，并用 pypdf 核对正文和链接。提交前对暂存内容做离线敏感信息扫描，运行 `git diff --cached --check` 和 `python .ai/agent.py check --offline`。
 
 ## 当前问题
 

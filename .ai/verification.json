@@ -1,3 +1,9 @@
 {
-  "checks": []
+  "checks": [
+    {"name":"backend", "command":{"windows":[".venv/Scripts/python.exe","-X","utf8","-m","pytest","-q","tests"],"default":[".venv/bin/python","-m","pytest","-q","tests"]}},
+    {"name":"ui-tests", "command":{"windows":["npm.cmd","--prefix","web","test"],"default":["npm","--prefix","web","test"]}},
+    {"name":"ui-build", "command":{"windows":["npm.cmd","--prefix","web","run","build"],"default":["npm","--prefix","web","run","build"]}},
+    {"name":"packaging", "command":{"windows":[".venv/Scripts/python.exe","scripts/build-check.py"],"default":[".venv/bin/python","scripts/build-check.py"]}},
+    {"name":"browser", "command":{"windows":[".venv/Scripts/python.exe","-X","utf8","scripts/browser-test.py"],"default":[".venv/bin/python","scripts/browser-test.py"]}}
+  ]
 }

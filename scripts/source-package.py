@@ -1,0 +1,63 @@
+"""Build a local, allowlisted source zip without copying any installed environment."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+ENTRY = (
+    'launcher.py requirements.txt requirements-dev.txt Dockerfile .dockerignore compose.yaml '
+    '.env.example .gitignore README.md docs/contracts.md '
+    'fish/__init__.py fish/db.py fish/notify.py fish/chat.py fish/chat_rules.py '
+    'fish/chat_models.py fish/archive.py fish/identity.py fish/main.py fish/trade.py '
+    'scripts/package.ps1 scripts/docker-smoke.py scripts/soak.py scripts/build-check.py '
+    'scripts/browser-test.py scripts/extra_flows.py '
+    'tests/conftest.py tests/test_trade.py tests/test_chat.py tests/test_system.py '
+    'web/package.json web/package-lock.json web/tsconfig.json web/index.html web/vite.config.ts '
+    'web/public/fish.svg web/public/sea.svg web/src/style.css web/src/main.ts '
+    'web/src/store.ts web/src/model.ts web/src/model.test.ts '
+).split()
+ENTRY += ['web/src/'+name+'.vue' for name in (
+    'App Audit Auth Chat Config Home Inventory OrderPanel OrderView Orders System'
+).split()]
+
+
+def clean_check(archive):
+    npm = shutil.which('npm.cmd' if os.name=='nt' else 'npm')
+    with tempfile.TemporaryDirectory(prefix='yuban-check-') as tmp:
+        archive.extractall(tmp)
+        folder = Path(tmp)/'Yuban'
+        python = folder/'.venv'/('Scripts/python.exe' if os.name=='nt' else 'bin/python')
+        def check(*args):
+            subprocess.run(args, cwd=folder, check=True)
+        check(sys.executable,'-m','venv','.venv')
+        check(python,'-m','pip','install','--disable-pip-version-check','--quiet',
+              '--only-binary=:all:','-r','requirements-dev.txt')
+        check(python,'-m','pip','check')
+        check(npm,'--prefix','web','ci','--no-audit','--no-fund')
+        check(npm,'--prefix','web','test')
+        check(npm,'--prefix','web','run','build')
+        check(python,'-X','utf8','scripts/build-check.py')
+        check(python,'-X','utf8','-m','pytest','-q','tests')
+        check(python,'-X','utf8','scripts/browser-test.py')
+
+
+if __name__=='__main__':
+    files = subprocess.check_output(['git','ls-files','-z','--cached','--others','--exclude-standard'],cwd=ROOT)
+    available = set(files.decode('utf-8').split('\0'))
+    for name in ENTRY:
+        path = ROOT/name
+        if name not in available or not path.is_file() or path.resolve()!=path:
+            raise RuntimeError(f'Unexpectedly ignored, linked or missing file: {name}')
+    output = ROOT/'dist'/'Yuban-source.zip'
+    output.parent.mkdir(exist_ok=True)
+    with zipfile.ZipFile(output,'w',zipfile.ZIP_DEFLATED) as archive:
+        for name in ENTRY:
+            archive.write(ROOT/name, 'Yuban/'+name)
+    print(f'Wrote {len(ENTRY)} files to {output.name}', flush=True)
+    if '--check' in sys.argv:
+        with zipfile.ZipFile(output) as archive:
+            clean_check(archive)

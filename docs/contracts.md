@@ -1,0 +1,34 @@
+# T-02 开发接口约定
+
+首版 M1–M7 为单实例模拟环境。所有写入只通过 FastAPI 后端。模型和通知需显式配置启用。前端在 web/，Python 后端在 fish/，测试在 tests/。空库使用 0001_sim 建表，未知数据库版本拒绝启动。恢复采用事务导入，失败回滚。健康检查 GET /api/health 提供版本和模拟环境标记。生产进程关闭了公开的接口文档，字段校验见对应模块的 Pydantic 定义。
+
+## 通用
+
+API 同源 /api 前缀，JSON，成功直接返回对象，错误 HTTP 4xx {"detail":"中文原因"}。所有 ID 为字符串，时间 ISO UTC 字符串，金额整数分。写操作使用 POST 和 X-Requested-With: fish，cookie 会话。GET /api/state 为仪表盘全量快照，对应以下数组（按时间倒序，布尔字段 0/1）。SSE GET /api/stream 在变更后 message 事件触发前端刷新。GET /api/auth 返回 {setup:boolean,authenticated:boolean}，setup 为 true 需设置密码。POST /api/setup、/api/login {password} 至少 10 位。POST /api/logout {}。本节和通用存储由主线程负责。
+
+Python 模块均使用 from .db import tx, one, rows, uid, now, audit, problem, scrub。with tx() as db: 打开 sqlite3.Connection（row_factory=sqlite3.Row，写用 BEGIN IMMEDIATE，异常自动回滚），tx(False) 只读。one(db, sql, params=()) 返回 dict 或 None，rows 同签名返回 list[dict]。uid() 返回随机字符串，now() 返回 ISO。problem(msg, status=400) 直接抛 HTTPException。scrub(text) 脱敏。audit(db, shop_id, kind, detail, order_id='', level='info') 记录日志并生成通知待办，kind 中文，level 为 info/warn/critical，detail 为字符串。业务模块各自提供 SCHEMA (sqlite 建表字符串)，router (FastAPI APIRouter，无 /api 前缀)，snapshot(db) 返回 dict 合并入 state，由主线程统一注册、鉴权和调用。不要在写事务内调用其他 tx 或网络。日志 audit 数组字段 id,shop_id,kind,detail,order_id,level,created_at。GET /api/audit?shop_id=&q=&level=&kind=&start=&end=&page=1 返回 {items,total} 每页 50；/api/audit/exports 同参数 GET CSV。
+
+## 交易服务 fish/trade.py
+
+负责多店、SKU、库存、模拟订单和五类履约。主线程提供以下基础表（字段全部 NOT NULL，仅 id 主键，数值为 INTEGER，其余为 TEXT），交易模块负责其余表与初始化样例 seed(db)，样例店 shop-a、shop-b。交易模块提供 recover(db) 用于启动核对任务。
+
+- shops(id,name,enabled)
+- skus(id,shop_id,product,name,price,floor,strategy,steps,rounds,ttl,discount,bulk_qty,bulk_off,free_shipping,approval,delivery,content,pool_id,script,version)。product 商品名，name 规格名，strategy fixed/steps/ai，steps 英文逗号分隔的分，rounds 最大让价次数，ttl 分钟，discount 最大优惠百分比整数，bulk_qty 达量、bulk_off 整单减分，free_shipping 0/1，approval auto/manual，delivery text/card/api/parcel/service。content 模拟发货内容，script 话术。pool_id 或空字符串。
+- quotes(id,conversation_id,sku_id,sku_version,qty,price,expires_at,created_at) 为对话模块创建，price 为整单报价，过期或版本不对不使用。conversations(id,shop_id,sku_id,buyer,version,human,created_at)。
+- 交易模块自建并返回 pools[{id,name,available,reserved,used}]，orders[{id,shop_id,sku_id,buyer,qty,amount,proposed,payment,delivery,status,reason,version,created_at,...}]。payment unpaid/paid/refunding/refunded/closed；status pending/approval/held/fulfilled/uncertain/service/shipped/completed；delivery 同上。proposed 为拟改价整单金额或 0。GET /orders/{id} 返回 {order,units:[{id,status,content}],...} 仅此处展示模拟交付内容。
+- POST /shops {id?,name,enabled}，/skus 完整字段 id 可选，/pools {name}，/pools/{id}/stock {codes:string[]} 或 {qty:number}。创建均返回含 id 的对象。
+- POST /sim/orders {sku_id,buyer,qty,quote_id?,request_id,requirements?} 返回订单。POST /sim/events {order_id,event_id,type,amount?,tracking?,carrier?} 的 type 为 pay/refund/close/ship/complete/timeout。timeout 模拟付款后发货回执丢失。先收到退款时暂停，不能推断已付款。request_id、event_id 各自全局唯一，跨店不得复用，相同 ID 必须对应相同参数。
+- POST /orders/{id}/quote-approval {version,approve:boolean} 复核改价。POST /orders/{id}/review {version,action,reason?,sku_id?} 支持 pause/resume/confirm_delivered/check/refund/reject_refund/complete/change，返回订单。换规格时指定 sku_id。hold_for_buyer(db,shop_id,sku_id,buyer,reason) 用于对话模块暂停关联订单。
+- 交易模块调用 fish.chat.validate_quote(db,quote_id,sku,buyer,qty) 返回整单分或抛出异常。API 模拟超时无真实网络。所有库存、交付原子化。
+
+## 客服服务 fish/chat.py
+
+负责报价、动态路由、真实模型配置、本地演练、接管。自建 conversations, quotes 字段如上及 messages(id,conversation_id,role,content,experts,created_at)，role buyer/assistant/human，experts 字符串；models[{id,name,base_url,model,shop_id,expert,enabled,key_env}]，usage[{id,shop_id,model,expert,input_tokens,output_tokens,created_at,...}]。snapshot 返回以上数组和 quotes、conversations。
+- POST /sim/messages {shop_id,sku_id,buyer,text,qty:1,message_id} 返回 {conversation_id,reply,quote_id?,...}。/conversations/{id}/handoff {human:boolean}，/conversations/{id}/reply {text}。/models {id?,name,base_url,model,shop_id,expert,enabled,key_env}，/models/{id}/test {}。key_env 是 FISH_MODEL_ 开头的环境变量名称，空表示本地模型。禁用时走本地规则。模型仅按管理员配置访问，防止秘钥泄漏。与交易模块保持同一口径。
+
+## 系统、通知与恢复
+
+- state 含 notices[{id,shop_id,order_id,level,detail,count,resolved,created_at}], channels[{id,shop_id,kind,target_env,events,enabled}], frozen:boolean。POST /channels {id?,shop_id,kind,target_env,events,enabled} kind email/wecom/dingtalk/feishu/webhook，目标为 FISH_NOTIFY_ 开头的环境变量名，events 为逗号分隔 info,warn,critical。POST /notices/{id}/resolve {}。POST /channels/{id}/test {send:false} 预览，true 显式测试。
+- GET /backup 下载备份，POST /restore 请求体为原始备份文件，POST /unfreeze {} 恢复自动处理。POST /reset {confirm:"RESET"} 重置演练数据。
+- 备份使用 fish/1 格式。表中按列序保存行，排除 meta、alembic_version 和 outbox。恢复前保留上一份本地备份，合并历史交付摘要，禁用外部连接，待核对订单保持暂停。旧文件缺少 delivery_guard 时补空表。持有文件的人能读取全部模拟业务数据，管理员应保护其存储位置。
+- 登录后 GET /api/stream 使用 SSE 发送变化序号，前端以 /api/state 重新加载已提交状态。连接断开时定时补查，重启后重新登录。/api/state 返回业务快照、最近 200 条日志和最多 500 条待办。日志独立分页，/api/audit/exports 使用 GET 下载筛选后的 CSV。模型用量的未知值为 null。

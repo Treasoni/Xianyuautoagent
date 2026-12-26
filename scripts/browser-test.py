@@ -1,0 +1,206 @@
+"""Drive the actual same-origin application in Chrome. Always use an empty test directory."""
+import argparse
+import os
+import re
+import secrets
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+import zipfile
+from contextlib import contextmanager
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+from extra_flows import run as check_management
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD = ROOT / 'build'
+SILENT = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+
+
+@contextmanager
+def serve(program, directory, port):
+    env = {k:v for k,v in os.environ.items() if not k.startswith('FISH_')}
+    env.update(FISH_DATA=str(directory),PYTHONUTF8='1')
+    command = program + ['--port',str(port),'--no-browser']
+    options = dict(cwd=directory.parent,env=env,creationflags=SILENT,stdin=subprocess.DEVNULL)
+    proc = subprocess.Popen(command, **options)
+    url = f'http://127.0.0.1:{port}'
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        for _ in range(180):
+            if proc.poll() is not None:
+                raise RuntimeError(f'Application stopped on startup ({proc.returncode})')
+            try:
+                with opener.open(url+'/api/health',timeout=2) as r:
+                    assert b'"simulation":true' in r.read()
+                    break
+            except OSError:
+                time.sleep(0.2)
+        else:
+            raise RuntimeError('Startup timed out')
+        duplicate = subprocess.run(command,capture_output=True,timeout=30,**options)
+        assert duplicate.returncode and b'Traceback' not in duplicate.stderr
+        yield url
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+        proc.wait(timeout=15)
+
+
+def run(page, url, mobile, password, tmp):
+    tag = 'mobile' if mobile else 'desktop'
+    ui = page.get_by_test_id
+    button = lambda name: page.get_by_role('button', name=name, exact=True)
+    def press(locator):
+        expect(locator).to_be_enabled()
+        if mobile:
+            locator.tap()
+        else:
+            locator.press('Enter')
+    def nav(key):
+        if mobile:
+            press(button('打开导航'))
+        press(ui('nav-'+key))
+        expect(page).to_have_url(url+'/#'+key)
+        expect(page.locator('.content h1').first).to_be_visible()
+    def fit():
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth+2'),page.url
+    page.goto(url)
+    ui('password').wait_for()
+    fit()
+    if not mobile:
+        page.screenshot(path=BUILD/'setup.png')
+        ui('password').fill('short')
+        ui('confirm-password').fill('short')
+        press(ui('submit-auth'))
+        expect(page.get_by_role('alert')).to_contain_text('10')
+        ui('confirm-password').fill(password)
+    ui('password').fill(password)
+    press(ui('submit-auth'))
+    expect(page.locator('.content')).to_be_visible()
+    page.screenshot(path=BUILD/(tag+'-dashboard.png'))
+    fit()
+    nav('sim')
+    ui('sim-sku').select_option('sku-year' if mobile else 'sku-month')
+    ui('sim-buyer').fill('演练乙' if mobile else '演练甲')
+    ui('sim-input').fill('请问怎么发货，能便宜一点吗？')
+    if mobile:
+        press(ui('sim-send'))
+    else:
+        ui('sim-input').press('Enter')
+    expect(page.get_by_role('log')).to_contain_text('智能客服')
+    expect(page.get_by_text(re.compile('使用报价'))).to_be_visible()
+    fit()
+    press(ui('sim-buy'))
+    if mobile:
+        press(page.get_by_role('button',name=re.compile('同意改为')))
+        press(button('确认改价'))
+    expect(ui('sim-pay')).to_be_enabled()
+    press(button('暂停订单'))
+    press(button('恢复处理'))
+    press(page.locator('.el-message-box').get_by_role('button',name='恢复处理',exact=True))
+    press(ui('sim-pay'))
+    expect(ui('sim-units').locator('code')).to_have_count(1)
+    code = ui('sim-units').locator('code').inner_text()
+    assert code.startswith('SIM-YEAR-' if mobile else 'SIM-MONTH-')
+    order = ui('sim-order').locator('dd').first.inner_text()
+    for _ in range(2):
+        with page.expect_response('**/api/sim/events') as response:
+            press(ui('sim-replay'))
+        assert response.value.ok
+    expect(ui('sim-units').locator('code')).to_have_text(code)
+    fit()
+    page.screenshot(path=BUILD/(tag+'-trade.png'),full_page=True)
+    press(button('接管'))
+    press(button('恢复自动'))
+    expect(button('接管')).to_be_enabled()
+    nav('audit')
+    with page.expect_response(re.compile('/api/audit\\?.*q='+re.escape(order))) as response:
+        page.get_by_label('搜索日志').fill(order)
+    assert response.value.json()['total']>0 and code not in response.value.text()
+    expect(page.locator('tbody tr').first).to_be_visible()
+    with page.expect_download() as download:
+        press(page.get_by_text('导出筛选结果'))
+    assert code not in download.value.path().read_text(encoding='utf-8-sig')
+    fit()
+    for menu in ('orders','chat','shops','products','pools','models','notices','system'):
+        nav(menu)
+        fit()
+    with page.expect_download() as download:
+        press(ui('backup'))
+    backup = tmp / 'trial.json'
+    download.value.save_as(backup)
+    assert password not in backup.read_text(encoding='utf-8')
+    ui('restore-file').set_input_files(backup)
+    press(ui('restore'))
+    press(button('确认恢复'))
+    press(ui('unfreeze'))
+    press(button('恢复运行'))
+    expect(ui('unfreeze')).to_have_count(0)
+    snapshot = page.request.get(url+'/api/state').json()
+    assert not snapshot['frozen'] and len(snapshot['orders'])==(2 if mobile else 1)
+    assert not snapshot['usage'] and not snapshot['channels']
+    print(tag, 'auth, quote, approval/pause, payment replay, audit, restore and navigation passed')
+
+
+def main():
+    args = argparse.ArgumentParser()
+    args.add_argument('--zip',type=Path,help='locally built Windows zip to test in isolation')
+    args.add_argument('--exe',type=Path)
+    cli = args.parse_args()
+    BUILD.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory() as scratch, sync_playwright() as pw:
+        tmp = Path(scratch)
+        program = [sys.executable, str(ROOT/'launcher.py')]
+        if cli.zip:
+            with zipfile.ZipFile(cli.zip) as archive:
+                assert archive.testzip() is None
+                archive.extractall(tmp)
+            program = [str(tmp/'Yuban'/'Yuban.exe')]
+        if cli.exe:
+            program = [str(cli.exe.resolve())]
+        locations = [Path(os.environ.get('PROGRAMFILES',''))/'Google/Chrome/Application/chrome.exe',
+                     Path(os.environ.get('PROGRAMFILES(X86)',''))/'Microsoft/Edge/Application/msedge.exe']
+        executable = os.getenv('CHROME_BIN') or next((str(f) for f in locations if f.is_file()),None)
+        browser = pw.chromium.launch(executable_path=executable,headless=True)
+        password = secrets.token_urlsafe(20)
+        failures = []
+        for mode in ('desktop','mobile','management'):
+            mobile = mode == 'mobile'
+            with socket.socket() as s:
+                s.bind(('127.0.0.1',0))
+                port = s.getsockname()[1]
+            with serve(program,tmp/'store',port) as url:
+                page = browser.new_page(viewport=dict(width=390 if mobile else 1440,height=844 if mobile else 960),
+                    has_touch=mobile,is_mobile=mobile,locale='zh-CN',reduced_motion='reduce')
+                page.set_default_timeout(8000)
+                page.on('pageerror',lambda e: failures.append(str(e)))
+                def observe(response):
+                    if response.status>=400 and response.url.startswith(url+'/api'):
+                        failures.append(f'{response.status} {response.url}')
+                page.on('response',observe)
+                try:
+                    if mode=='management':
+                        page.goto(url)
+                        page.get_by_test_id('password').fill(password)
+                        page.get_by_test_id('submit-auth').click()
+                        page.locator('.content').wait_for()
+                        check_management(page)
+                    else:
+                        run(page,url,mobile,password,tmp)
+                except Exception:
+                    page.screenshot(path=BUILD/'browser-error.png',full_page=True)
+                    print('Last page',page.url,'errors:',failures)
+                    raise
+                finally:
+                    page.close()
+                assert not failures,failures
+        browser.close()
+
+
+if __name__=='__main__':
+    main()

@@ -88,6 +88,10 @@ logs/
 *.sqlite*
 *.sql.gz
 backups/
+fish-backup*.json
+fish-audit*.csv
+before-restore*.json
+*.tsbuildinfo
 *.bak
 *.bak.*
 screenshots/

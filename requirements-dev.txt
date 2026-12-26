@@ -1,0 +1,14 @@
+-r requirements.txt
+altgraph==0.17.5
+iniconfig==2.3.1
+packaging==26.4
+pefile==2024.8.26 ; sys_platform=="win32"
+playwright==1.66.1
+pluggy==1.7.0
+Pygments==2.21.1
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+pytest==9.2.0
+pywin32-ctypes==0.2.3 ; sys_platform=="win32"
+PyYAML==6.0.5
+setuptools==84.2.1

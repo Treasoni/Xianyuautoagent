@@ -1,0 +1,13 @@
+services:
+  yuban:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8765:8765"
+    volumes:
+      - fish_store:/var/lib/yuban
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+volumes:
+  fish_store: {}

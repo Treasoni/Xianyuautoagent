@@ -2,12 +2,19 @@
 
 ## 技术栈
 
-协作工具依赖 Git 和 Python 3.10+，Rulesync 版本由 `.ai/rulesync.lock.json` 固定。业务技术栈待确定。
+运行时为 Python 3.14、FastAPI、Uvicorn、SQLite。SQLAlchemy 管理连接，Alembic 记录初始化版本。前端使用 Vue 3、TypeScript、Element Plus、Vite，Node.js 24 构建。Windows 采用 PyInstaller 目录包，Docker 采用多阶段构建。协作工具依赖 Git 和 Python 3.10+，Rulesync 版本由 `.ai/rulesync.lock.json` 固定。
 
 ## 目录与模块
 
 `.ai/` 保存规则、技能和工作流，Rulesync 根据 `rulesync.jsonc` 生成各客户端配置。`docs/ai/` 保存可共享的任务和交接信息，`.learnings/` 仅保存在本地。
 
+- `launcher.py` 和 `fish/main.py` 负责单实例锁、服务生命周期、同源静态站点、鉴权、SSE、日志与定时任务。浏览器断线后补查快照，重启后重新登录。
+- `fish/db.py` 定义基础表、事务和日志。订单处理与库存分配使用同一短写事务。外部请求在事务外完成。数据目录仅支持单机单实例。
+- `fish/chat*.py` 隔离会话，按意图选取专家，统一验证建议与议价。会话、商品和模型绑定变化时取消旧回复。
+- `fish/trade.py` 保存模拟订单快照，处理审批、支付、退款、核销、回执和库存。可重复执行的事件有唯一请求标识。模拟API、物流和卡密均不接外部交易平台。
+- `fish/identity.py` 管理管理员口令验证与会话。`fish/notify.py` 发送管理员启用的通知。`fish/archive.py` 导出一致性快照，恢复时关闭外发并隔离可疑库存。
+- `web/src/` 分工作台、模拟、会话、订单、库存、模型与通知、日志和系统设置。接口字段见[开发接口](../contracts.md)。
+
 ## 扩展与验证
 
-运行 `py -3 .ai/agent.py check` 验证协作配置。业务检查尚未配置。公共配置维护见[同步指南](../../.ai/guides/sync.md)。
+运行 `py -3 .ai/agent.py check` 验证协作配置。安装项目虚拟环境与前端依赖后，`py -3 .ai/agent.py verify` 执行后端回归、前端测试、类型检查与构建、打包静态检查、浏览器回归。独立容器、长时和安装包验证见[操作手册](../../README.md)。公共配置维护见[同步指南](../../.ai/guides/sync.md)。

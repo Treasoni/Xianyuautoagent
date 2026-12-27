@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import {computed,nextTick,onBeforeUnmount,ref,watch} from 'vue'
-import {ArrowRight,ClipboardCheck,FilePenLine,Link2,PackagePlus,RefreshCw,Search,Unlink2} from 'lucide-vue-next'
+import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
+import {ArrowRight,ArrowUpRight,ClipboardCheck,FilePenLine,Link2,PackagePlus,RefreshCw,Search,Unlink2} from 'lucide-vue-next'
 import type {Account,Product} from './assist'
 import {date,money} from './model'
-import {ask,go,request,useTask} from './store'
-import {blankLookup,blankManual,compareInput,exampleFor,lookupInput,numbers,payments,refunds,
-  type Lookup,type Result,type Status} from './reconcile'
+import {ask,go,request,success,useTask} from './store'
+import {blankLookup,blankManual,compareInput,exampleFor,itemId,itemUrl,linkedFields,linkTarget,lookupInput,
+  mappingInput,numbers,pastedAmounts,payments,refunds,type Lookup,type Mapping,type Result,type Status} from './reconcile'
 
 const props=defineProps<{account:Account;products:Product[];paused:boolean}>()
 const authorized=ref(false), selected=ref('')
@@ -20,6 +20,13 @@ const status=ref<Status>(), loading=ref(false), failed=ref(false)
 const result=ref<Result>(), message=ref(''), output=ref<HTMLElement>()
 const {busy,run}=useTask()
 const {busy:connecting,run:connectionTask}=useTask()
+const links=ref<Mapping[]>([]), editing=ref(linkedFields()), linksLoading=ref(true), linksFailed=ref(false)
+const link=computed(()=>links.value.find(l=>l.product_id===selected.value))
+const stale=computed(()=>!!link.value&&link.value.version!==product.value?.version)
+const applied=computed(()=>stale.value?undefined:link.value)
+const linkError=ref('')
+const linkForm=ref<HTMLDetailsElement>()
+const pasteNote=ref(''), pasteFailed=ref(false)
 const statusLabel=computed(()=>!status.value?'读取中':status.value.connected?'已核验':
   !status.value.configured?'未配置':status.value.ready?'待核验':'条件未满足')
 const locked=computed(()=>!!reason.value||!product.value)
@@ -33,19 +40,87 @@ const time=(seconds:number)=>seconds?date(new Date(seconds*1000).toISOString(),t
 function accountInput(){return {account_id:props.account.id,account_version:props.account.version}}
 
 // A request may finish after the user changes a field, switches back or closes the page.
-let revision=0, connectionRevision=0
+let revision=0, connectionRevision=0, linkRevision=0
 function invalidate(){
   revision++
   result.value=undefined
   message.value=''
+  pasteNote.value=''
 }
 function clear(){
   manual.value=blankManual()
-  lookup.value=blankLookup()
+  lookup.value={...blankLookup(),...linkedFields(applied.value)}
   demo.value=false
   invalidate()
 }
+function resetLink(){
+  editing.value=linkedFields(link.value)
+  linkError.value=''
+  if(linkForm.value)linkForm.value.open=false
+  lookup.value={...blankLookup(),...linkedFields(applied.value)}
+}
+async function readLinks(){
+  const token=++linkRevision
+  links.value=[]
+  linksLoading.value=true
+  linksFailed.value=false
+  try{
+    const rows=await request<Mapping[]>('/readonly/'+props.account.id+'/mappings')
+    if(token===linkRevision)links.value=rows
+  }catch{
+    if(token===linkRevision)linksFailed.value=true
+  }finally{
+    if(token===linkRevision)linksLoading.value=false
+  }
+}
+onMounted(readLinks)
+watch([()=>props.account.id,()=>props.account.version],readLinks,{flush:'sync'})
+watch([link,selected,()=>product.value?.version,authorized,reason],resetLink,{flush:'sync'})
+function pasteManual(event:ClipboardEvent){
+  if(locked.value||busy.value||authorized.value)return
+  try{
+    manual.value=pastedAmounts(event.clipboardData?.getData('text/plain')??'')
+    demo.value=false
+    pasteFailed.value=false
+    pasteNote.value='已在本页填入金额。请核实数量、已退金额、付款及售后状态，再开始核对。'
+  }catch{
+    invalidate()
+    pasteFailed.value=true
+    pasteNote.value='未填入金额。请只粘贴应付、实付各一行，可加一行已退金额。请勿粘贴整单、订单号或个人信息。'
+  }
+}
+function discard(event:Event){
+  const input=event.target as HTMLInputElement
+  input.value=''
+}
+function pasteItem(event:ClipboardEvent){
+  try{
+    editing.value.provider_item=itemId(event.clipboardData?.getData('text/plain')??'')
+    linkError.value=''
+  }catch{
+    editing.value.provider_item=''
+    linkError.value='请粘贴商品编号或 www.goofish.com 的商品页链接。短链接请先在浏览器中打开。'
+  }
+}
+function saveLink(remove=false){
+  run(async()=>{
+    const p=product.value
+    if(!p||locked.value||linksFailed.value||linksLoading.value||connecting.value)return
+    const payload=remove?linkTarget(props.account,p,link.value):mappingInput(props.account,p,editing.value,link.value)
+    const title=remove?'解除关联':'保存关联'
+    const note=remove?'只删除本机记录，闲鱼商品不会改变。':'只在本机保存商品与规格编号，不保存订单号或原链接。请确认商品属于当前店铺。'
+    const token=linkRevision, current=revision
+    if(!await ask(note,title+' · '+p.name+' · '+p.variant,title)||current!==revision||token!==linkRevision)return
+    const saved=await request<Mapping>('/readonly/mapping'+(remove?'/remove':''),payload)
+    if(token!==linkRevision)return
+    const others=links.value.filter(l=>l.product_id!==p.id)
+    links.value=remove?others:[...others,saved]
+    success(remove?'已解除本地关联':'编号已保存到本地')
+  })
+}
 watch([manual,lookup],invalidate,{deep:true,flush:'sync'})
+watch(()=>[manual.value.qty,manual.value.agreed,manual.value.freight,manual.value.discount,manual.value.adjusted],
+  ()=>{manual.value.confirmed=false},{flush:'sync'})
 watch([selected,()=>product.value?.version],clear,{flush:'sync'})
 async function reload(){
   clear()
@@ -75,7 +150,15 @@ watch(status,(value,_,cleanup)=>{
   },Math.max(0,value.expires*1000-Date.now()))
   cleanup(()=>clearTimeout(timer))
 })
-onBeforeUnmount(()=>{connectionRevision++;invalidate()})
+onBeforeUnmount(()=>{connectionRevision++;linkRevision++;invalidate()})
+
+function adjust(){
+  const p=product.value, m=manual.value
+  if(!p||!m.adjusted)return
+  if(!m.agreed)m.agreed=(p.price/100).toFixed(2)
+  if(!m.discount)m.discount='0'
+  if(!m.freight)m.freight=(p.shipping/100).toFixed(2)
+}
 
 function example(){
   if(!product.value||locked.value)return
@@ -130,15 +213,15 @@ function connect(disconnect=false){
 function query(){
   run(async()=>{
     const p=product.value
-    if(!authorized.value||!status.value?.connected||locked.value||connecting.value||!p)return
+    if(!authorized.value||!status.value?.connected||locked.value||connecting.value||!p||linksLoading.value||linksFailed.value)return
     invalidate()
     const before=revision
-    const params=lookupInput(props.account,p,lookup.value)
+    const params=lookupInput(props.account,p,lookup.value,link.value)
     const title='查询「'+props.account.name+'」的一笔订单？'
     const note='本次按「'+p.name+' · '+p.variant+'」核对。'+signing+'还将发送订单号，读取这笔订单的付款和退款信息。'
     if(!await ask(note,title,'查询这一单')||before!==revision)return
-    // Remove all four identifiers before waiting for the network, even when it fails.
-    lookup.value=blankLookup()
+    // Discard the order number and unsaved identifiers before waiting for the network.
+    lookup.value={...blankLookup(),...linkedFields(applied.value)}
     if(!status.value.connected||status.value.expires*1000<=Date.now())return
     const current=revision
     try{
@@ -216,52 +299,108 @@ function query(){
           <h2>{{authorized?'核对一笔授权订单':'录入订单信息'}}</h2>
           <button v-if="!authorized" class="text" data-testid="readonly-example" :disabled="locked||busy" @click="example">填入示例</button>
         </div>
-        <form class="padded stack compact" autocomplete="off" @submit.prevent="authorized?query():compare()">
+        <div class="padded stack compact">
           <label>本地商品规格
             <select v-model="selected" data-testid="readonly-product">
               <option v-for="p in products" :key="p.id" :value="p.id">{{p.name}} · {{p.variant}}</option>
             </select>
           </label>
-          <template v-if="!authorized">
-            <small>对照平台订单填写，金额以元为单位。没有收款或退款时填 0。无需订单号，只核对本次，不保存订单。</small>
-            <p class="hint" v-if="demo">当前为手工演练，使用前请清空示例。</p>
-            <fieldset class="two" :disabled="locked">
-              <label>购买数量<input data-testid="readonly-qty" v-model="manual.qty" inputmode="numeric" placeholder="1 至 100" required></label>
-              <label>订单应付（含运费）<input data-testid="readonly-expected" v-model="manual.expected" inputmode="decimal" required></label>
-              <label>支付状态
-                <select data-testid="readonly-payment" v-model="manual.payment">
-                  <option v-for="(name,key) in payments" :key="key" :value="key">{{name}}</option>
-                </select>
-              </label>
-              <label>已付金额<input data-testid="readonly-paid" v-model="manual.paid" inputmode="decimal" required></label>
-              <label>售后退款
-                <select data-testid="readonly-refund" v-model="manual.refund">
-                  <option v-for="(name,key) in refunds" :key="key" :value="key">{{name}}</option>
-                </select>
-              </label>
-              <label>已退金额<input data-testid="readonly-refunded" v-model="manual.refunded" inputmode="decimal" required></label>
-            </fieldset>
-          </template>
-          <template v-else>
-            <small>仅核对所选规格。请逐项对照编号，无独立 SKU ID 时请改用手动核对。</small>
-            <fieldset class="two" :disabled="locked||busy||connecting">
-              <label v-for="key in fields" :key="key">{{numbers[key]}}
-                <input inputmode="numeric" required autocomplete="off" :data-testid="'readonly-'+key"
-                  :value="lookup[key]" :placeholder="key==='order_no'?'10 至 32 位数字':'1 至 20 位正整数'" @input="inputID(key,$event)">
-              </label>
-            </fieldset>
-            <small>确认后将向闲管家发送订单号并查询付款、退款等信息。三个商品与规格编号仅供本次本地比对。提交后清空所有编号。</small>
-          </template>
-          <div class="row wrap spread">
-            <button class="text" type="button" data-testid="readonly-clear" @click="clear">一键清空</button>
-            <button v-if="authorized" type="submit" class="btn primary" data-testid="readonly-lookup" :disabled="locked||busy||connecting">
-              <Search/>{{busy?'等待查询…':'查询这一单'}}
-            </button>
-            <button v-else type="submit" class="btn primary" data-testid="readonly-compare" :disabled="locked||busy">
-              <ClipboardCheck/>{{busy?'正在核对…':'开始核对'}}
-            </button>
+          <div v-if="linksFailed" class="row wrap spread" role="alert">
+            无法读取商品关联，仍可手动核对。
+            <button class="text" @click="readLinks">重新读取</button>
           </div>
-        </form>
+          <small v-else-if="linksLoading">正在读取本地关联…</small>
+          <template v-else>
+            <div v-if="stale" class="warning" role="status">规格已编辑，请核实后重新保存或解除关联。确认前不能使用授权查询。</div>
+            <details class="mapping" ref="linkForm">
+              <summary data-testid="readonly-map-toggle">{{link?'管理商品关联':'关联闲鱼商品（可选）'}}</summary>
+              <form class="stack compact" autocomplete="off" @submit.prevent="saveLink()">
+                <small>个人卖家只需商品编号。粘贴网页链接时，仅提取编号，不读取闲鱼页面。</small>
+                <fieldset class="stack compact" :disabled="locked||busy||connecting">
+                  <label>闲鱼商品 ID 或网页链接
+                    <input v-model="editing.provider_item" data-testid="readonly-map-item" required
+                      placeholder="粘贴商品编号或商品页链接" @paste.prevent="pasteItem" @input="linkError=''">
+                  </label>
+                  <small v-if="linkError" class="warning" role="alert">{{linkError}}</small>
+                  <div class="two">
+                    <label>闲管家商品 ID（选填）<input v-model="editing.provider_product" inputmode="numeric" data-testid="readonly-map-product"></label>
+                    <label>闲管家 SKU ID（选填）<input v-model="editing.provider_sku" inputmode="numeric" data-testid="readonly-map-sku"></label>
+                  </div>
+                  <small>有闲管家授权时可成对填写两个编号。编号保存在本机，关联不代表获得授权。</small>
+                  <div class="row wrap">
+                    <button class="btn" data-testid="readonly-map-save"><Link2/>保存关联</button>
+                    <button v-if="link" type="button" class="text" data-testid="readonly-map-remove" @click="saveLink(true)">解除关联</button>
+                    <button v-else-if="!authorized" type="button" class="text" @click="readLinks">刷新关联</button>
+                  </div>
+                </fieldset>
+              </form>
+            </details>
+            <div v-if="link||authorized" class="row wrap spread">
+              <a v-if="applied" data-testid="readonly-map-open" class="text item-link" :href="itemUrl(applied.provider_item)"
+                 target="_blank" rel="noopener noreferrer">查看闲鱼商品 {{applied.provider_item}}<ArrowUpRight/></a>
+              <button class="text" :disabled="busy||connecting" @click="readLinks">刷新关联</button>
+            </div>
+          </template>
+          <form class="stack compact" autocomplete="off" @submit.prevent="authorized?query():compare()">
+            <template v-if="!authorized">
+              <small>对照平台订单填写，金额以元为单位。没有收款或退款时填 0。无需订单号，只核对本次，不保存订单。</small>
+              <label>粘贴两行金额（可选）
+                <input type="text" autocomplete="off" spellcheck="false" :disabled="locked||busy" data-testid="readonly-paste"
+                  placeholder="仅在此处粘贴，不保留原文" aria-describedby="paste-help"
+                  @paste.prevent="pasteManual" @beforeinput.prevent @drop.prevent @input="discard">
+                <small id="paste-help">第一行「应付 ¥105.00」，第二行「实付 ¥104.99」。可加「已退金额 0」。不含个人信息。成功后会重填本表，请先保存所需信息。</small>
+              </label>
+              <p v-if="pasteNote" :class="pasteFailed?'warning':'hint'" data-testid="readonly-paste-note" role="status">{{pasteNote}}</p>
+              <p class="hint" v-if="demo">当前为手工演练，使用前请清空示例。</p>
+              <fieldset class="two" :disabled="locked">
+                <label>购买数量<input data-testid="readonly-qty" v-model="manual.qty" inputmode="numeric" placeholder="1 至 100" required></label>
+                <label>订单应付（含运费）<input data-testid="readonly-expected" v-model="manual.expected" inputmode="decimal" required></label>
+                <label>支付状态
+                  <select data-testid="readonly-payment" v-model="manual.payment">
+                    <option v-for="(name,key) in payments" :key="key" :value="key">{{name}}</option>
+                  </select>
+                </label>
+                <label>已付金额<input data-testid="readonly-paid" v-model="manual.paid" inputmode="decimal" required></label>
+                <label>售后退款
+                  <select data-testid="readonly-refund" v-model="manual.refund">
+                    <option v-for="(name,key) in refunds" :key="key" :value="key">{{name}}</option>
+                  </select>
+                </label>
+                <label>已退金额<input data-testid="readonly-refunded" v-model="manual.refunded" inputmode="decimal" required></label>
+              </fieldset>
+              <label class="choice"><input type="checkbox" v-model="manual.adjusted" :disabled="locked" @change="adjust" data-testid="readonly-adjust">按议价、优惠或调整后的运费核对</label>
+              <fieldset v-if="manual.adjusted" class="stack compact" :disabled="locked">
+                <div class="two">
+                  <label>成交单价<input v-model="manual.agreed" inputmode="decimal" required data-testid="readonly-agreed"></label>
+                  <label>额外整单优惠<input v-model="manual.discount" inputmode="decimal" required data-testid="readonly-discount"></label>
+                  <label>实收整单运费<input v-model="manual.freight" inputmode="decimal" required data-testid="readonly-freight"></label>
+                </div>
+                <small>按成交单价 × 数量 − 额外优惠 ＋ 运费核对。已计入单价的优惠不重复填写。减免的运费会占用让价空间。</small>
+                <label class="choice"><input type="checkbox" v-model="manual.confirmed" data-testid="readonly-confirmed" required>已与买家确认上述成交条件</label>
+              </fieldset>
+            </template>
+            <template v-else>
+              <small>仅核对所选规格。请逐项对照编号，无独立 SKU ID 时请改用手动核对。</small>
+              <fieldset class="two" :disabled="locked||busy||connecting||linksLoading||linksFailed||stale">
+                <label v-for="key in fields" :key="key">{{numbers[key]}}
+                  <input inputmode="numeric" required autocomplete="off" :data-testid="'readonly-'+key"
+                    :value="lookup[key]" :readonly="key!=='order_no'&&!!applied?.[key]"
+                    :placeholder="key==='order_no'?'10 至 32 位数字':'1 至 20 位正整数'" @input="inputID(key,$event)">
+                </label>
+              </fieldset>
+              <small>确认后将向闲管家发送订单号并查询付款、退款等信息。商品与规格编号只在本地比对。提交后清空订单号和未保存的编号。</small>
+            </template>
+            <div class="row wrap spread">
+              <button class="text" type="button" data-testid="readonly-clear" @click="clear">一键清空</button>
+              <button v-if="authorized" type="submit" class="btn primary" data-testid="readonly-lookup" :disabled="locked||busy||connecting||linksLoading||linksFailed||stale">
+                <Search/>{{busy?'等待查询…':'查询这一单'}}
+              </button>
+              <button v-else type="submit" class="btn primary" data-testid="readonly-compare" :disabled="locked||busy">
+                <ClipboardCheck/>{{busy?'正在核对…':'开始核对'}}
+              </button>
+            </div>
+          </form>
+        </div>
       </section>
       <section class="card">
         <div class="section-title wrap">
@@ -278,6 +417,12 @@ function query(){
           <p>{{product.name}} · {{product.variant}} × {{result.qty}}</p>
           <dl>
             <dt>按本地标价含运费</dt><dd>{{money(result.baseline)}}</dd>
+            <template v-if="result.pricing">
+              <dt>成交单价</dt><dd>{{money(result.pricing.unit)}}</dd>
+              <dt>额外整单优惠</dt><dd>{{money(result.pricing.discount)}}</dd>
+              <dt>实收整单运费</dt><dd>{{money(result.pricing.freight)}}</dd>
+              <dt>约定成交合计</dt><dd>{{money(result.pricing.calculated)}}</dd>
+            </template>
             <dt>订单应付</dt><dd>{{money(result.expected)}}</dd>
             <dt>已付金额</dt><dd>{{money(result.paid)}}</dd>
             <template v-if="result.expected!==result.paid">
@@ -309,6 +454,12 @@ function query(){
 .tabs svg{width:17px}
 .pane{align-items:start}
 fieldset{margin:0}
+.mapping{padding:10px 14px;background:#f5faf8;border-radius:10px}
+.mapping summary{cursor:pointer;color:var(--brand);font-weight:600}
+.mapping form{margin-top:14px}
+.choice{flex-direction:row;align-items:center;cursor:pointer}
+.item-link{max-width:100%;overflow-wrap:anywhere}
+input[readonly]{background:#f4f7f8}
 .notes{margin:0;padding-left:20px;line-height:1.75;overflow-wrap:anywhere}
 .notes li+li{margin-top:5px}
 code{color:var(--ink);overflow-wrap:anywhere}

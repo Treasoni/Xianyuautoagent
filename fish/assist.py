@@ -105,7 +105,8 @@ def save_pause(paused: bool):
 
 
 _SENSITIVE = re.compile(
-    r"[\x00-\x08\x0b\x0c\x0e-\x1f]|(?<!\d)\d{15,19}(?!\d)"
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f]|(?:\d[-_.]?){11}"
+    r"|https?://|www\.|[\w.+-]+@[\w.-]+\.[\w-]+|(?:token|password|secret|api[_-]?key)[:=]\S"
     r"|(?:身份证|验证码|卡号|收件人|收货地址|详细地址|appsecret|access[_-]?token|"
     r"refresh[_-]?token|sessionid|_m_h5_tk|cookie|卡密|密码|口令)['\"]?\s*[:=]\s*\S"
     r"|(?:^|;\s*)[\w-]+=[^;\s]+;\s*[\w-]+="
@@ -116,7 +117,9 @@ _SENSITIVE = re.compile(
 
 def _check_text(value):
     normalized = unicodedata.normalize("NFKC", value)
-    if _SENSITIVE.search(normalized) or db.scrub(normalized) != normalized:
+    compact = re.sub(r"\s+", "", normalized)
+    if (any(unicodedata.category(c) == "Cf" for c in normalized) or _SENSITIVE.search(compact)
+            or _SENSITIVE.search(normalized) or db.scrub(normalized) != normalized):
         db.problem("请先移除联系方式、凭据、链接或其他隐私内容。", 422)
     return value
 
@@ -206,8 +209,16 @@ class Preview(ProductChange):
     qty: int = Field(ge=1, le=100)
 
 
+class SentContext(Preview):
+    """Untrusted, non-persistent summary from the seller's current tab."""
+    account_version: Version
+    topic: Literal["price", "delivery", "product"]
+    total: int | None = Field(ge=1, le=10_100_000_000)
+
+
 class Draft(Preview):
     text: Annotated[str, Field(min_length=1, max_length=500), AfterValidator(_check_text)]
+    sent: SentContext | None = None
 
 
 def _account(row):
@@ -321,8 +332,8 @@ def remove_product(key: Id, data: ProductChange):
     return {"ok": True}
 
 
-def _usable_product(conn, data):
-    account = _get_account(conn, data.account_id)
+def _usable_product(conn, data, account_version=None):
+    account = _get_account(conn, data.account_id, account_version)
     if _paused(conn) or account["blocked"] or account["expired"]:
         db.problem("辅助已暂停或档案已过期，请先核对档案和授权状态。", 409)
     return _get_product(conn, data.account_id, data.product_id, data.version)
@@ -331,7 +342,14 @@ def _usable_product(conn, data):
 @router.post("/draft")
 def draft(data: Draft):
     with _tx() as conn:
-        return advice.suggest(_usable_product(conn, data), data.text, data.qty)
+        sent = data.sent
+        product = _usable_product(conn, data, sent.account_version if sent else None)
+        if not sent:
+            return advice.suggest(product, data.text, data.qty)
+        if (sent.account_id, sent.product_id, sent.version, sent.qty) != (
+                data.account_id, data.product_id, data.version, data.qty):
+            db.problem("店铺、规格或数量已变更，请结束上一次会话。", 409)
+        return advice.suggest(product, data.text, data.qty, sent_total=sent.total, topic=sent.topic)
 
 
 @router.post("/rehearse")

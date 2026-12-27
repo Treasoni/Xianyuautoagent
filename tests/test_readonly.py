@@ -21,6 +21,7 @@ MANUAL = dict(qty=2, expected=20400, paid=20400, payment="paid", refund="none", 
 AMOUNTS = dict(qty=2, expected=20400, paid=20400, refunded=0)
 LOOKUP = dict(order_no="42" * 10, provider_product="31" * 6,
               provider_item="52" * 6, provider_sku="73" * 6)
+LINK = {k:v for k, v in LOOKUP.items() if k != "order_no"}
 
 
 @pytest.fixture(autouse=True)
@@ -65,6 +66,111 @@ def rejected(client, path, data):
     response = client.post(BASE + path, json=data)
     assert 400 <= response.status_code < 500, response.text
     assert "paid" not in response.json()
+
+
+def mappings(client, account):
+    response = client.get(f'{BASE}/{account["account_id"]}/mappings')
+    assert response.status_code == 200
+    return response.json()
+
+
+def test_personal_link_without_provider_and_stale_write_protection(client, gateway, tmp_path):
+    account = profile(client, channel="local", checks={}, scope="", reference="", expires="")
+    other = profile(client, name="演练二店")
+    item = product(client, account)
+    body = account | item | dict(provider_item="9"*20, mapping_version=0)
+    saved = post(client, BASE + "/mapping", body)
+    assert saved["provider_item"] == "9"*20 and saved["provider_sku"] is None
+    assert mappings(client, account) == [saved] and not mappings(client, other)
+    for change in ({}, other, {"account_version": 2}, {"version": 2}):
+        rejected(client, "/mapping", body | change)
+    current = item | account | dict(mapping_version=saved["mapping_version"])
+    rejected(client, "/mapping/remove", current | other)
+    updated = post(client, BASE + "/mapping", current | LINK)
+    rejected(client, "/mapping/remove", current)
+    post(client, BASE + "/mapping/remove", current | dict(mapping_version=updated["mapping_version"]))
+    assert not mappings(client, account)
+    recreated = post(client, BASE + "/mapping", body)
+    assert recreated["mapping_version"] > updated["mapping_version"]
+    with closing(sqlite3.connect(tmp_path / "assist.db")) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+    post(client, "/api/assist/accounts/"+account["account_id"]+"/remove", dict(version=1))
+    with closing(sqlite3.connect(tmp_path / "assist.db")) as conn:
+        assert not conn.execute("SELECT * FROM listing_links").fetchall()
+    gateway.authorize.assert_not_called()
+    gateway.order.assert_not_called()
+
+
+def test_mapping_validation_and_variant_uniqueness(client):
+    account = profile(client)
+    item = product(client, account)
+    for changes in ({"provider_item":"01"}, {"provider_item":"https://www.goofish.com/item?id=1"},
+                    {"provider_item":"9"*21}, {"provider_item":1}, {"provider_product":None},
+                    {"provider_sku":None}, {"mapping_version":True}, {"order_no":LOOKUP["order_no"]}):
+        rejected(client, "/mapping", account | item | LINK | changes)
+    post(client, BASE + "/mapping", account | item | LINK)
+    other = post(client, "/api/assist/products", PRODUCT | dict(account_id=account["account_id"], variant="小号"))
+    request = account | dict(product_id=other["id"],version=other["version"])
+    rejected(client, "/mapping", request | LINK)
+    post(client, BASE + "/mapping", request | LINK | dict(provider_sku="2"))
+    assert len(mappings(client, account)) == 2
+    post(client, "/api/assist/products/"+item["product_id"]+"/remove",
+         dict(account_id=account["account_id"],version=item["version"]))
+    assert [m["product_id"] for m in mappings(client, account)] == [other["id"]]
+    post(client, "/api/assist/pause", {"paused":True})
+    rejected(client, "/mapping", request | LINK)
+    rejected(client, "/mapping/remove", request | dict(mapping_version=mappings(client,account)[0]["mapping_version"]))
+
+
+def test_saved_link_checked_before_and_after_single_query(client, gateway):
+    account = profile(client)
+    item = product(client, account)
+    context = account | item
+    saved = post(client, BASE + "/mapping", context | LINK)
+    query = context | LOOKUP | dict(mapping_version=saved["mapping_version"])
+    for change in ({"mapping_version":0}, {"provider_item":"5"}, {"provider_product":"8"}, {"provider_sku":"4"}):
+        post(client, BASE + "/connect", account)
+        rejected(client, "/lookup", query | change)
+    gateway.order.assert_not_called()
+    post(client, BASE + "/connect", account)
+    assert post(client, BASE + "/lookup", query)["matched"]
+    def edited(*_):
+        post(client, BASE + "/mapping", context | LINK | dict(mapping_version=saved["mapping_version"],provider_item="1"))
+        return gateway.order.return_value
+    gateway.order.side_effect = edited
+    rejected(client, "/lookup", query)
+    assert not status(client,account)["connected"]
+    updated = post(client, "/api/assist/products", PRODUCT | dict(account_id=account["account_id"],
+        id=item["product_id"], version=item["version"], price=9950))
+    post(client, BASE + "/connect", account)
+    rejected(client, "/lookup", query | dict(provider_item="1", version=updated["version"],
+        mapping_version=mappings(client,account)[0]["mapping_version"]))
+    assert gateway.order.call_count == 2
+
+
+def test_adjusted_price_compares_amounts_and_protects_floor(client):
+    account = profile(client, channel="local")
+    item = product(client, account)
+    context = account | item | MANUAL
+    changes = dict(agreed_price=9500, freight=0, discount=400, confirmed=True, expected=18600, paid=18600)
+    body = context | changes
+    result = post(client,BASE+"/compare",body)
+    assert result["matched"] and result["baseline"] == 20400
+    assert result["pricing"] == dict(unit=9500,freight=0,discount=400,calculated=18600)
+    for change in (dict(confirmed=False),dict(confirmed=1),dict(agreed_price=0),dict(discount=19001),
+                   dict(discount=-1),dict(freight=-1),dict(freight=20_000_000_000)):
+        rejected(client,"/compare",body | change)
+    for change in (dict(agreed_price=9000,discount=1,freight=600,paid=18599,expected=18599),
+                   dict(discount=401,expected=18599,paid=18599),dict(agreed_price=8999,discount=0,freight=602,
+                   expected=18600,paid=18600),dict(refunded=1),dict(refund="pending"),dict(paid=18599),
+                   dict(expected=20400,paid=20400),dict(agreed_price=9901,expected=19402,paid=19402)):
+        review = post(client,BASE+"/compare",body|change)
+        assert not review["matched"] and review["issues"]
+    assert post(client,BASE+"/compare",context|dict(discount=1,confirmed=True,
+        expected=20399,paid=20399))["matched"]
+    updated = post(client,"/api/assist/products",PRODUCT | dict(account_id=account["account_id"],
+        id=item["product_id"],version=item["version"],floor=None))
+    assert not post(client,BASE+"/compare",body|dict(version=updated["version"]))["matched"]
 
 
 @pytest.mark.parametrize("missing", [

@@ -1,5 +1,27 @@
 import {toCents} from './model'
-import type {Product} from './assist'
+import type {Account,Draft,Product,SentContext} from './assist'
+
+// Stop common identifiers before they leave the input field. The server checks again.
+export function privateInquiry(text:string):boolean {
+  const normalized=text.normalize('NFKC')
+  const value=normalized.replace(/\s/gu,'')
+  return /[\w-]{28,}/u.test(normalized) ||
+    /[\p{Cf}\p{Cc}]|(?:\d[-_.]?){11}|[\w.+-]+@[\w.-]+\.[\w-]+|https?:\/\/|www\./iu.test(value) ||
+    /验证码|动态码|口令|密码|收件人|收货地址|手机号|身份证|银行卡|卡密|卡号|微信|加微|加v|二维码/iu.test(value) ||
+    /cookie|sessionid|_m_h5_tk|token|authorization|secret|api[_-]?key|bearer|password|(?:sk-|ghp_|github_pat_)[\w-]+|[\w-]+=[^;]+;[\w-]+=/iu.test(value)
+}
+
+// Never infer a sale or delivery. Only a seller-confirmed draft changes this summary.
+export function rememberSent(account:Account,product:Product,qty:number,draft:Draft,previous?:SentContext):SentContext {
+  if(draft.handoff || !draft.reply)throw new Error('人工核对期间请勿继续拟稿')
+  const same=previous?.account_id===account.id && previous.account_version===account.version &&
+    previous.product_id===product.id && previous.version===product.version && previous.qty===qty
+  return {
+    account_id:account.id, account_version:account.version, product_id:product.id, version:product.version, qty,
+    total:draft.total ?? (same?previous.total:null),
+    topic:draft.total!==null?'price':draft.intent==='交付咨询'?'delivery':'product'
+  }
+}
 
 export const templates = [
   {delivery:'parcel',title:'实物快递',name:'收纳袋',variant:'蓝色大号',price:'99',floor:'90',shipping:'6',stock:'3',

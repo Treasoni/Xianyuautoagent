@@ -102,6 +102,7 @@ qrcode*.png
 qr_code*.png
 *.har
 *.zip
+*.yuban
 
 # Python, Node and test output
 .venv/

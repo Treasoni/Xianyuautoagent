@@ -29,9 +29,19 @@ class Unavailable(Exception):
 
 
 @dataclass(frozen=True, repr=False)
-class _Config:
+class Application:
+    """Entered at the local console. Never part of a web request or archive."""
     appid: str
     secret: str
+
+    def __post_init__(self):
+        if (not re.fullmatch("[1-9][0-9]{0,18}", self.appid) or int(self.appid) > _I64
+                or not re.fullmatch("[!-~]{16,128}", self.secret) or "," in self.secret):
+            raise Unavailable("应用信息格式不正确，请核对进销存应用的编号与密钥。")
+
+
+@dataclass(frozen=True, repr=False)
+class _Config(Application):
     authorize_id: int
     seller_eid: str
 
@@ -45,9 +55,7 @@ def _config(account_id: str) -> _Config:
     if (env.get("FISH_XGJ_READ_ONLY") != "1"
             or not isinstance(account_id, str) or not re.fullmatch("[0-9a-f]{32}", account_id)
             or env.get("FISH_XGJ_PROFILE") != account_id
-            or not re.fullmatch("[1-9][0-9]{0,18}", appid) or int(appid) > _I64
             or not re.fullmatch("[1-9][0-9]{0,18}", store) or int(store) > _I64
-            or not re.fullmatch("[!-~]{16,128}", secret) or "," in secret
             or not re.fullmatch("[a-zA-Z0-9+/_-]{1,128}={0,2}", eid)):
         raise Unavailable("当前档案未配置有效的单店只读连接。")
     return _Config(appid, secret, int(store), eid)
@@ -68,7 +76,7 @@ def _unique(pairs):
     return result
 
 
-def _fetch(config: _Config, path: str, payload: dict) -> dict:
+def _fetch(config: Application, path: str, payload: dict) -> dict:
     # Self-developed ERP signing uses the exact compact bytes of the request.
     if path not in (_SHOPS, _DETAIL):
         raise Unavailable("只允许查询店铺授权和单笔订单。")
@@ -118,25 +126,39 @@ def _integer(row: dict, name: str, minimum=0, maximum=_I64) -> int:
     return value
 
 
-def authorize(account_id: str) -> int:
-    config = _config(account_id)
-    stores = _fetch(config, _SHOPS, {}).get("list")
+def discover(app: Application) -> tuple[_Config, int, str]:
+    """Identify the only authorized seller. Drop all names except a masked hint."""
+    stores = _fetch(app, _SHOPS, {}).get("list")
     if not isinstance(stores, list) or len(stores) != 1 or not isinstance(stores[0], dict):
         raise Unavailable("请使用仅授权一家店铺的专用应用。")
     store = stores[0]
-    if (_integer(store, "authorize_id", 1) != config.authorize_id
-            or store.get("user_identity") != config.seller_eid or store.get("is_valid") is not True):
+    eid = store.get("user_identity")
+    if (not isinstance(eid, str) or not re.fullmatch("[a-zA-Z0-9+/_-]{1,128}={0,2}", eid)
+            or store.get("is_valid") is not True):
         raise Unavailable("店铺身份不匹配或订购已失效，请重新核对。")
     expires = min(_integer(store, "authorize_expires", 1, _I32),
                   _integer(store, "valid_end_time", 1, _I32))
     if expires <= time.time():
         raise Unavailable("店铺授权或订购已到期，请先在服务商侧核对。")
+    config = _Config(app.appid, app.secret, _integer(store, "authorize_id", 1), eid)
+    nick = store.get("user_nick")
+    hint = "已隐藏"
+    if isinstance(nick, str) and re.fullmatch(r"[\w·-]{3,64}", nick):
+        hint = nick[0] + "•••" + nick[-1]
+    return config, expires, hint
+
+
+def authorize(account_id: str, approved: _Config | None = None) -> int:
+    config = approved or _config(account_id)
+    verified, expires, _ = discover(config)
+    if verified != config:
+        raise Unavailable("店铺身份不匹配或订购已失效，请重新核对。")
     return expires
 
 
-def order(account_id: str, order_no: str) -> dict[str, int]:
+def order(account_id: str, order_no: str, approved: _Config | None = None) -> dict[str, int]:
     """The caller must check authorization before and after this single read."""
-    config = _config(account_id)
+    config = approved or _config(account_id)
     if not isinstance(order_no, str) or not re.fullmatch("[0-9]{10,32}", order_no):
         raise Unavailable("请核实订单号格式。")
     data = _fetch(config, _DETAIL, {"order_no": order_no})

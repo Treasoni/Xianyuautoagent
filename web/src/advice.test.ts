@@ -2,8 +2,8 @@ import {describe,expect,it,vi} from 'vitest'
 import {createSSRApp} from 'vue'
 import {renderToString} from 'vue/server-renderer'
 import Assistant from './Assistant.vue'
-import {editProduct,productInput,templates} from './advice'
-import type {Account,Product} from './assist'
+import {editProduct,privateInquiry,productInput,rememberSent,templates} from './advice'
+import type {Account,Draft,Product} from './assist'
 
 vi.mock('./store',()=>({useTask:()=>({busy:false,run:vi.fn()})}))
 vi.mock('element-plus',()=>({ElDialog:{render:()=>null}}))
@@ -41,6 +41,29 @@ describe('辅助客服首次呈现',()=>{
   function render(products:Product[],account=base,paused=false){
     return renderToString(createSSRApp(Assistant,{products,account,paused}))
   }
+  it('摘要仅保存关联信息、已发主题和报价，跨店或变更规格、数量后不再带入',()=>{
+    const quote:Draft={intent:'价格咨询',reply:'临时内容',reason:'内部提示',handoff:false,total:9800}
+    const delivery={...quote,intent:'交付咨询',total:null}
+    const first=rememberSent(base,p,1,quote)
+    expect(first).toEqual({account_id:'a',account_version:1,product_id:'a1',version:1,qty:1,total:9800,topic:'price'})
+    expect(rememberSent(base,p,1,delivery,first)).toEqual({...first,topic:'delivery'})
+    expect(rememberSent(base,p,2,delivery,first).total).toBeNull()
+    expect(rememberSent({...base,id:'b'},p,1,delivery,first).total).toBeNull()
+    expect(rememberSent({...base,version:2},p,1,delivery,first).total).toBeNull()
+    expect(rememberSent(base,{...p,version:2},1,delivery,first).total).toBeNull()
+    expect(rememberSent(base,{...p,id:'a2'},1,delivery,first).total).toBeNull()
+    expect(()=>rememberSent(base,p,1,{...quote,handoff:true})).toThrow()
+    expect(()=>rememberSent(base,p,1,{...quote,reply:''})).toThrow()
+  })
+  it('在提交前拦截常见联系方式、凭据、链接和隐藏字符，允许普通询价',()=>{
+    for(const value of ['１３９－００００－００００','凭据 cookie = demo','我 的 密 码','加\u200b微',
+      'test @ example.org','验证码是 0 0 0 0 0 0','https : //example.org','访问令牌 Token=demo','a=demo; b=test']){
+      expect(privateInquiry(value)).toBe(true)
+    }
+    for(const value of ['92 包邮','再便宜点','什么时候发货？','两件每件 92 元，可以吗？']){
+      expect(privateInquiry(value)).toBe(false)
+    }
+  })
   it('不会把其他档案的商品带入当前档案',async()=>{
     const markup=await render([{...p,name:'另一个档案的规格',account_id:'b'}])
     expect(markup).not.toContain('另一个档案的规格')

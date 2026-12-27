@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from filelock import FileLock
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import __version__, archive, assist, chat, db, identity, notify, readonly, safety, trade
+from . import __version__, archive, assist, chat, db, identity, notify, readonly, safety, trade, vault
 from .db import tx, rows
 
 PUBLIC = {'/api/auth', '/api/login', '/api/setup', '/api/health'}
@@ -61,7 +61,7 @@ async def worker(app, func, seconds):
             app.state.active -= 1
 
 
-def create_app(directory=None, *, workers=True):
+def create_app(directory=None, *, workers=True, personal_app=None):
     root = Path(directory or data_path())
 
     @asynccontextmanager
@@ -69,7 +69,7 @@ def create_app(directory=None, *, workers=True):
         root.mkdir(parents=True,exist_ok=True)
         with FileLock(str(root / 'instance.lock'), timeout=0):
             app.state.sessions = {}
-            app.state.reader = readonly.Reader()
+            app.state.reader = readonly.Reader(personal_app)
             app.state.failures = deque()
             app.state.active = 0
             app.state.maintenance = False
@@ -78,6 +78,7 @@ def create_app(directory=None, *, workers=True):
             try:
                 db.start(root,trade.SCHEMA + '\n' + chat.SCHEMA,trade.seed)
                 assist.start(root)
+                readonly.init(root)
                 with tx() as conn:
                     conn.execute("UPDATE outbox SET status='unknown' WHERE status='running'")
                     if assist.is_paused():
@@ -169,7 +170,7 @@ def create_app(directory=None, *, workers=True):
             response.headers['Cache-Control']='no-store'
         return response
 
-    for module in (identity,trade,chat,notify,archive,assist,readonly):
+    for module in (identity,trade,chat,notify,archive,assist,readonly,vault):
         app.include_router(module.router,prefix='/api')
 
     @app.get('/api/health')

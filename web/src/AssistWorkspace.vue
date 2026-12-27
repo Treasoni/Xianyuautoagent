@@ -2,6 +2,7 @@
 import {computed,onBeforeUnmount,onMounted,ref,shallowRef,watch} from 'vue'
 import {ArrowRight,ArrowUpRight,BookOpenCheck,LockKeyhole,MessageSquareText,PauseCircle,PlayCircle,Plus,Store,Trash2} from 'lucide-vue-next'
 import Assistant from './Assistant.vue'
+import ShopWizard from './ShopWizard.vue'
 import ReadonlyPanel from './ReadonlyPanel.vue'
 import type {Account,Channel,Review,Workspace} from './assist'
 import {activeAccount,ask,error,go,request,state,success,timestamp,useTask} from './store'
@@ -11,7 +12,7 @@ const channels:Record<Channel,string>={local:'仅在本地使用',official:'闲�
 const labels:Record<Review,string>={pending:'待核实',requested:'已申请',unavailable:'暂不支持',documented:'已取得材料'}
 const data=shallowRef<Workspace>(), failed=ref(false)
 const account=computed(()=>data.value?.accounts.find(a=>a.id===activeAccount.value?.id))
-const adding=ref(false), alias=ref('我的小店'), route=ref<Channel>(props.access?'official':'local')
+const adding=ref(false), alias=ref('我的小店'), route=ref<Channel>('local')
 const edit=ref<Account>(), {busy,run}=useTask()
 const stale=computed(()=>edit.value?.version!==account.value?.version)
 const paused=computed(()=>!!(data.value?.paused||state.value.paused||state.value.frozen))
@@ -43,12 +44,12 @@ onBeforeUnmount(()=>{mounted=false})
 watch([()=>state.value.serial,()=>state.value.paused,()=>Math.floor((timestamp.value+8*3600000)/86400000)],load)
 watch([()=>props.access,()=>props.review],()=>{
   adding.value=false
-  route.value=props.access?'official':'local'
+  route.value='local'
   reset()
 })
 function add(){
   alias.value=''
-  route.value=props.access?'official':'local'
+  route.value='local'
   adding.value=true
 }
 function create(){
@@ -123,12 +124,12 @@ function manage(remove=false){
             <h2>{{account?'添加另一家店铺':'先给店铺起个别名'}}</h2>
             <p>{{review?'先创建本地档案并添加一个商品规格，再对照闲鱼 App 的订单金额和售后状态。':access?'按店铺记录申请进度，逐项核实渠道能做什么。':'无需闲鱼账号。建档后选一个商品模板，就能试算报价、生成回复和预演发货。'}}</p>
           </div>
-          <a v-if="access" href="https://open.goofish.com/" target="_blank" rel="noopener noreferrer">查看闲鱼开放平台 <ArrowUpRight/></a>
+          <a href="https://www.goofish.com/im" target="_blank" rel="noopener noreferrer">打开闲鱼消息 <ArrowUpRight/></a>
         </div>
         <form class="stack compact" @submit.prevent="create">
           <label>店铺别名<input data-testid="profile-name" v-model.trim="alias" required maxlength="40" autocomplete="off" placeholder="例如 书房小铺"></label>
           <label>计划使用的渠道<select v-model="route" data-testid="profile-channel"><option v-for="(label,key) in channels" :key="key" :value="key">{{label}}</option></select></label>
-          <small>仅保存在本机。请勿填写手机号、密码、Cookie 或密钥。创建档案不会登录闲鱼。</small>
+          <small>只有个人账号时保留「仅在本地使用」即可。请勿填写手机号、密码、Cookie 或密钥。建档不会登录闲鱼。</small>
           <div class="row wrap">
             <button class="btn primary" :disabled="busy||!alias" data-testid="profile-create">创建本地档案<ArrowRight/></button>
             <button type="button" class="text" v-if="account" @click="adding=false">取消</button>
@@ -188,20 +189,7 @@ function manage(remove=false){
               <button type="button" class="text remove" :disabled="busy" @click="manage(true)" data-testid="profile-remove"><Trash2/>删除档案</button>
             </div>
           </form>
-          <section class="instructions stack compact card padded">
-            <h2>如何申请接入</h2>
-            <b>1. 确认主体和类目</b>
-            <p>先确认卖家身份、开通条件、商品类目和允许的发货方式，再决定申请哪个渠道。</p>
-            <a class="text" href="https://open.goofish.com/" target="_blank" rel="noopener noreferrer">查看闲鱼开放平台<ArrowUpRight/></a>
-            <b>2. 索取书面说明</b>
-            <p>向平台或服务商逐项核实权限。重点区分订单通知、聊天收发、交付内容和登记发货。</p>
-            <details>
-              <summary>展开咨询示例</summary>
-              <p>我是个人卖家，计划自用多店客服工具。请问我的类目可申请哪些接口？能否自动回复、改价、核对付款和退款、登记发货？请提供授权范围、回执查询、测试环境、费用及有效期说明。</p>
-            </details>
-            <b>3. 只记录结果</b>
-            <p>密钥和授权文件请另行保管。若遇到异常登录或授权撤回，请暂停店铺。有效期按北京时间计算，到期次日停用建议、预演与查询。</p>
-          </section>
+          <ShopWizard :key="account.id" :account="account" :paused="paused"/>
         </div>
       </template>
     </template>
@@ -220,7 +208,6 @@ function manage(remove=false){
 .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(155px,100%),1fr));gap:12px}
 .checks label{flex-direction:row;align-items:center;gap:14px;padding:12px 0;border-bottom:1px solid var(--line)}
 .checks select{flex:none}.checks small{margin-top:3px}
-.instructions a{align-self:flex-start}
 summary{cursor:pointer;color:var(--brand)}
 details p{margin-top:10px}
 .materials[open]>*+*{margin-top:12px}

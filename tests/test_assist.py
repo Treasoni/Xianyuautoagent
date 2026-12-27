@@ -106,6 +106,34 @@ def test_draft_handles_shipping_but_never_confirms_payment_or_refund(client):
         assert response["handoff"] and not response["reply"] and response["total"] is None
 
 
+def test_sent_price_only_reused_in_matching_context_without_storage(client, tmp_path):
+    args = make_product(client)
+    other = make_product(client, "另一店")
+    text = "再便宜点吧，仅限当前会话"
+    sent = dict(args, account_version=1, topic="price", total=19000)
+    before = client.get(BASE).json()
+    assert post(client, "/draft", dict(args, text=text, sent=sent))["total"] == 19000
+    assert post(client, "/draft", dict(args, text=text))["total"] == 19500
+    assert client.get(BASE).json() == before
+    assert text.encode() not in (tmp_path / "assist.db").read_bytes()
+    assert text not in client.get("/api/backup").text
+    for change in (dict(account_version=2), dict(version=2), dict(qty=1),
+                   dict(account_id=other["account_id"]), dict(product_id=other["product_id"])):
+        assert client.post(BASE+"/draft", json=dict(args, text=text, sent=sent | change)).status_code == 409
+    for change in (dict(total=True), dict(total="19000"), dict(history=["raw"]), dict(topic="unknown")):
+        assert client.post(BASE+"/draft", json=dict(args, text=text, sent=sent | change)).status_code == 422
+    forged = post(client, "/draft", dict(args, text=text, sent=sent | dict(total=18599)))
+    assert forged["handoff"] and not forged["reply"]
+
+
+def test_disguised_private_details_rejected_before_drafting(client):
+    args = make_product(client)
+    for text in ("test @ example .org", "验 证 码 是 0 0 0 0 0 0", "电 话 1 3 9 0000 0000",
+                 "https : / / example.org", "１ ３ ９－００００－００００", "底\u200b价", "token = demo"):
+        response = client.post(BASE + "/draft", json=dict(args, text=text))
+        assert response.status_code == 422 and text not in response.text
+
+
 def test_cross_account_and_stale_edits_fail_closed(client):
     a = make_product(client)
     b = make_product(client, "辅助测试二店")

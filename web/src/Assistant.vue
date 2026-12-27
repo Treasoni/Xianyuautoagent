@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import {computed,onBeforeUnmount,ref,watch} from 'vue'
+import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {ElDialog} from 'element-plus'
 import {ArrowUpRight,Boxes,ClipboardCheck,Copy,FileText,FlaskConical,MessageSquareText,Package,Palette,Pencil,Plus,Ticket,Trash2} from 'lucide-vue-next'
 import {ask,error,request,success,useTask} from './store'
 import {money} from './model'
-import {editProduct,productInput,templates,type ProductForm} from './advice'
-import type {Account,Draft,Product,Rehearsal} from './assist'
+import {editProduct,privateInquiry,productInput,rememberSent,templates,type ProductForm} from './advice'
+import type {Account,Draft,Product,Rehearsal,SentContext} from './assist'
+import PersonalBridge from './PersonalBridge.vue'
 
 const props=defineProps<{account:Account;products:Product[];paused:boolean}>()
 const emit=defineEmits<{refresh:[]}>()
@@ -18,6 +19,10 @@ const {busy:saving,run:saveTask}=useTask()
 const {busy:drafting,run:draftTask}=useTask()
 const {busy:rehearsing,run:rehearsalTask}=useTask()
 const example=ref<Rehearsal>(), draft=ref<Draft>(), reply=ref<HTMLElement>()
+const questionBox=ref<HTMLTextAreaElement>(), sent=ref<SentContext>(), turns=ref(0), manual=ref(false)
+const sensitive=computed(()=>privateInquiry(inquiry.value))
+const topicLabels={price:'报价',delivery:'交付说明',product:'商品说明'}
+const samples=computed(()=>sent.value?['再说一次',...(sent.value.total!==null?['刚才的价格','再便宜点']:[]),...questions.slice(0,3)]:questions)
 const items=computed(()=>props.products.filter(p=>p.account_id===props.account.id))
 watch(items,list=>{
   if(!list.some(p=>p.id===selected.value)) selected.value=list[0]?.id||''
@@ -27,7 +32,7 @@ const template=computed(()=>templates.find(t=>t.delivery===product.value?.delive
 const disabledReason=computed(()=>props.paused?'辅助功能已暂停':props.account.blocked?'店铺已暂停':props.account.expired?'授权记录已到期':'')
 const count=computed(()=>/^\d+$/.test(qty.value)&&+qty.value>=1&&+qty.value<=100?+qty.value:0)
 const available=computed(()=>!!product.value && !disabledReason.value && !!count.value)
-const canDraft=computed(()=>available.value && !!inquiry.value.trim() && !drafting.value)
+const canDraft=computed(()=>available.value && !!inquiry.value.trim() && !sensitive.value && !manual.value && !drafting.value)
 
 // Invalidate requests on every context change, including switching away and back.
 let context=0, revision=0, mounted=true
@@ -35,15 +40,47 @@ function resetResults(){
   context++
   draft.value=undefined
   example.value=undefined
+  manual.value=false
+  sent.value=undefined
+  turns.value=0
+  inquiry.value=''
 }
 watch([selected,()=>props.account.id,()=>props.account.version,()=>product.value?.version,disabledReason],()=>{
   resetResults()
-  inquiry.value=''
   qty.value='1'
 },{flush:'sync'})
 watch(qty,resetResults,{flush:'sync'})
 watch(inquiry,()=>{ revision++; draft.value=undefined },{flush:'sync'})
-onBeforeUnmount(()=>{ mounted=false; resetResults() })
+onMounted(()=>window.addEventListener('pagehide',resetResults))
+onBeforeUnmount(()=>{ mounted=false; window.removeEventListener('pagehide',resetResults); resetResults() })
+
+function focusInput(){nextTick(()=>questionBox.value?.focus())}
+function markSent(){
+  if(!product.value||!available.value||manual.value||!draft.value?.reply||draft.value.handoff)return
+  sent.value=rememberSent(props.account,product.value,count.value,draft.value,sent.value)
+  turns.value++
+  inquiry.value=''
+  focusInput()
+}
+function takeover(result?:Draft){
+  context++
+  manual.value=true
+  inquiry.value=''
+  draft.value=result
+}
+function endConversation(){
+  resetResults()
+  focusInput()
+}
+async function bringQuestion(text:string){
+  if(disabledReason.value||manual.value)return
+  const current=context, question=revision
+  if(text!==inquiry.value&&(inquiry.value.trim()||draft.value) &&
+     !await ask('当前输入和未确认的草稿会被替换，已确认的报价会保留。更换买家请先结束会话。','替换当前咨询？','确认替换'))return
+  if(!mounted||current!==context||question!==revision)return
+  inquiry.value=text
+  focusInput()
+}
 
 function openEditor(values:ProductForm){
   form.value={...values}
@@ -82,8 +119,10 @@ function generate(){
     if(!product.value)return
     const current=context, question=revision
     draft.value=undefined
-    const result=await request<Draft>('/assist/draft',{...input(product.value),text:inquiry.value.trim()})
-    if(context===current&&revision===question) draft.value=result
+    const result=await request<Draft>('/assist/draft',{...input(product.value),text:inquiry.value.trim(),sent:sent.value})
+    if(context!==current||revision!==question)return
+    if(result.handoff)takeover(result)
+    else draft.value=result
   })
 }
 function rehearse(){
@@ -113,6 +152,7 @@ async function copyReply(){
 
 <template>
   <div class="stack assistant">
+    <PersonalBridge :account="account" :products="items" :disabled="!!disabledReason||manual" :selected="selected" @pick="selected=$event" @question="bringQuestion"/>
     <section class="card padded stack compact">
       <div class="heading">
         <h2>{{items.length?'商品与规格':'选择商品模板'}}</h2>
@@ -137,7 +177,7 @@ async function copyReply(){
           </select>
         </label>
         <label class="amount">购买数量
-          <input data-testid="assist-qty" v-model="qty" inputmode="numeric" maxlength="3" :aria-invalid="!count">
+          <input data-testid="assist-qty" v-model="qty" inputmode="numeric" maxlength="3" :aria-invalid="!count" :disabled="manual">
         </label>
         <div class="row tools">
           <button class="btn" data-testid="assist-product-edit" :disabled="saving" @click="openEditor(editProduct(product))"><Pencil/>编辑</button>
@@ -160,13 +200,26 @@ async function copyReply(){
       <section class="card">
         <div class="section-title"><h2 class="row"><MessageSquareText/>回复草稿</h2><span class="chip mint">仅本地生成</span></div>
         <div class="padded stack compact">
-          <label>买家咨询
-            <textarea v-model="inquiry" data-testid="assist-text" rows="3" maxlength="500" placeholder="先去掉姓名、电话、地址等信息，再输入问题" :disabled="!!disabledReason"/>
-          </label>
-          <div class="row wrap samples">
-            <button v-for="q in questions" :key="q" class="prompt" :disabled="!!disabledReason" @click="inquiry=q">{{q}}</button>
+          <div class="row wrap spread session">
+            <span v-if="manual" class="chip amber" role="status">已转人工 · 拟稿暂停</span>
+            <button v-else class="text" data-testid="assist-takeover" :disabled="!!disabledReason" @click="takeover()">人工接管</button>
+            <button v-if="manual||sent||inquiry||drafting" class="text" data-testid="assist-end" @click="endConversation">结束会话</button>
           </div>
-          <div class="row wrap spread">
+          <div v-if="sent" role="status" class="hint conversation" data-testid="assist-context">
+            <b>已确认 {{turns}} 条 · 上次为{{topicLabels[sent.topic]}}</b>
+            <span v-if="sent.total!==null">含运费报价 {{money(sent.total)}}</span>
+            <small>仅当前页面记住摘要。更换买家请先结束会话。</small>
+          </div>
+          <label>买家咨询
+            <textarea ref="questionBox" v-model="inquiry" data-testid="assist-text" rows="3" maxlength="500" autocomplete="off"
+              :placeholder="manual?'请本人处理，结束会话后可重新拟稿':'先去掉姓名、电话、地址等信息，再输入问题'"
+              :aria-invalid="sensitive" :disabled="!!disabledReason||manual"/>
+          </label>
+          <div v-if="sensitive" class="warning" role="alert" data-testid="assist-private">疑似含联系方式、链接或凭据，请脱敏后再生成。内容未提交。</div>
+          <div v-if="!manual" class="row wrap samples">
+            <button v-for="q in samples" :key="q" class="prompt" :disabled="!!disabledReason" @click="inquiry=q">{{q}}</button>
+          </div>
+          <div v-if="!manual" class="row wrap spread">
             <small>草稿需本人核对并手动发送</small>
             <button class="btn primary" :disabled="!canDraft" data-testid="assist-generate" @click="generate">{{drafting?'正在生成…':'生成草稿'}}</button>
           </div>
@@ -177,6 +230,10 @@ async function copyReply(){
             </div>
             <p v-if="!draft.handoff&&draft.reply" class="hint" ref="reply">{{draft.reply}}</p>
             <p v-if="draft.reason" :class="{warning:draft.handoff}"><small>卖家提示 · 不随草稿复制</small>{{draft.reason}}</p>
+            <div v-if="!draft.handoff&&draft.reply" class="row wrap spread">
+              <small>仅在已按原文发送后确认</small>
+              <button class="btn" data-testid="assist-sent" @click="markSent">我已发送，继续会话</button>
+            </div>
           </div>
         </div>
       </section>
@@ -245,6 +302,10 @@ async function copyReply(){
 .section-title h2{gap:8px}
 .section-title h2 svg,.step-list li::marker{color:var(--brand)}
 .samples{gap:6px}
+.session{gap:4px 12px}
+.session .text{min-height:34px}
+.conversation{display:grid;gap:3px;font-size:13px}
+.conversation small{color:var(--deep)}
 .result{padding-top:14px;border-top:1px solid var(--line)}
 .result p{white-space:pre-wrap;font-size:13px}
 .result .hint{font-size:14px;user-select:text}

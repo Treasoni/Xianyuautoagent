@@ -74,6 +74,37 @@ def test_product_label_cannot_leak_internal_pricing():
     assert rehearse(item, 1)["blocked"]
 
 
+@pytest.mark.parametrize("text", [
+    "再便宜点", "刚才的价格", "88包邮", "90能出吗", "多少钱？", "就按你说的", "再说一次",
+])
+def test_follow_up_holds_the_confirmed_shipping_inclusive_price(text):
+    result = suggest(PRODUCT, text, 1, sent_total=9800, topic="price")
+    assert result["total"] == 9800 and "共 98.00 元" in result["reply"]
+    assert "底价" not in result["reply"] and "90.00" not in result["reply"]
+    assert "运费另收 6.00" in result["reply"]
+    assert "没有接受" in result["reason"]
+
+
+def test_sent_context_overrides_neither_safety_nor_stock_nor_floor():
+    for text in ("付款了，刚才的价格", "我已拍，发货吧", "我申请退款", "再便宜点，两件", "加微信",
+                 "刚才的价格有货吗", "换个颜色，多少钱", "刚才的价格怎么改价", "钱打过去了"):
+        draft = suggest(PRODUCT, text, 1, sent_total=9800, topic="price")
+        assert draft["handoff"] and not draft["reply"]
+    for item, sent in ((PRODUCT, 9599), (PRODUCT, 10501), (PRODUCT | {"stock": 0}, 9800),
+                       (PRODUCT | {"floor": None}, 9800), (PRODUCT, None)):
+        assert suggest(item, "再便宜点", 1, sent_total=sent, topic="price")["handoff"]
+    for text in ("刚才的价格", "再说一次", "刚才的价格怎么发货"):
+        assert suggest(PRODUCT, text, 1)["handoff"]
+
+
+def test_repeat_other_topics_does_not_replace_the_previous_quote():
+    for topic, fragment in [("product", "拉链"), ("delivery", "快递")]:
+        advice = suggest(PRODUCT, "能再说一次吗？", 2, sent_total=19000, topic=topic)
+        assert fragment in advice["reply"] and advice["total"] is None
+        quote = suggest(PRODUCT, "刚才的价格，怎么发货？", 2, sent_total=19000, topic=topic)
+        assert quote["total"] == 19000 and "快递" in quote["reply"]
+
+
 @pytest.mark.parametrize("kind,public,check", [
     ("parcel", "快递", "揽收"), ("service", "服务", "验收"),
     ("api", "供应商", "查询原单"), ("card", "兑换", "禁止重复发码"),

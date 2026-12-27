@@ -6,6 +6,8 @@
 
 ## 目录与模块
 
+个人账号操作由卖家主动完成。`PersonalBridge.vue` 接受单条咨询或自选商品链接，`Assistant.vue` 只在页内保留已发摘要。`ShopWizard.vue` 通过 `fish/readonly.py` 完成服务商店铺识别与确认。可选的应用信息由本机终端输入。商品关联写入 `assist.db` 的 `listing_links`，保留旧表版本。`fish/vault.py` 导入导出辅助模板，`web/src/vault.ts` 在浏览器加解密。
+
 `.ai/` 保存规则、技能和工作流，Rulesync 根据 `rulesync.jsonc` 生成各客户端配置。`docs/ai/` 保存可共享的任务和交接信息，`.learnings/` 仅保存在本地。
 
 - `launcher.py` 和 `fish/main.py` 负责单实例锁、服务生命周期、同源静态站点、鉴权、SSE、日志与定时任务。浏览器断线后补查快照，重启后重新登录。

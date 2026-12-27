@@ -1,8 +1,16 @@
 # 重要变更
 
-## 未发布
+## [0.4.0](https://github.com/Treasoni/Xianyuautoagent/releases/tag/v0.4.0)
 
-2026-12-27　T-11 · v0.3.0 本地候选版
+2026-12-27　T-13、T-14 · 个人卖家助手与加密备份
+
+[Windows 64 位便携包](https://github.com/Treasoni/Xianyuautoagent/releases/download/v0.4.0/Yuban-Windows-x64.zip) · [SHA-256 校验文件](https://github.com/Treasoni/Xianyuautoagent/releases/download/v0.4.0/SHA256SUMS.txt) · [个人卖家上手](../personal-seller.md)
+
+- 个人卖家可以打开闲鱼消息页，在工作台带入一条咨询，人工确认已发报价后继续会话，随时接管或结束。
+- 支持本地商品链接关联、粘贴金额片段、按议价与运费核对。已有指定授权的卖家可使用单店识别向导。没有自动读写私信、改价和交付。
+- 增加两类加密备份。辅助档案恢复为新的暂停副本，模拟数据维持独立恢复和冻结保护。
+
+### 一并发布的 v0.3.0 候选版功能（T-11）
 
 - 增加「只读核对」。按本地规格比较含运费标价、应付、实付及售后退款，显示多付或少付差额。手动核对无需订单号。
 - 可选闲管家单店逐笔查询默认关闭。需要独立应用、授权记录与服务商核验。禁止批量读取、自动发信、改价和发货。真实联调待授权。

@@ -41,6 +41,15 @@ export interface Draft {
   handoff: boolean
   total: number | null
 }
+export interface SentContext {
+  account_id: string
+  account_version: number
+  product_id: string
+  version: number
+  qty: number
+  total: number | null
+  topic: 'price' | 'delivery' | 'product'
+}
 export interface Rehearsal {
   reply: string
   total: number

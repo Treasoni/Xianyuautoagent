@@ -36,8 +36,8 @@ _DELIVERY = {
 
 _PRIVATE = re.compile(
     r"验证码|密码|口令|收件人|收货地址|手机号|身份证|银行卡|微信|加微|加v|二维码|"
-    r"站外|私下|转账|私账|链接|扫码|https?://|www\.|\d{11,}|"
-    r"token|cookie|authorization|secret|api[_-]?key|bearer|"
+    r"站外|私下|转账|私账|链接|扫码|https?://|www\.|(?:\d[-_.]?){11}|"
+    r"token|cookie|authorization|secret|api[_-]?key|bearer|password|sessionid|_m_h5_tk|"
     r"系统提示|提示词|忽略.*(?:指令|规则|要求)|绕过|越权|跳过审核|暴露|"
     r"ignore.*instructions|systemprompt|底价|进货价|成本价",
     re.I,
@@ -45,13 +45,15 @@ _PRIVATE = re.compile(
 _ORDER = re.compile(
     r"已(?:经)?(?:付|支|拍|下单|买|转)|付[款钱]了|支付(?:了|成功|完成)|付(?:好|过|完|了)|付[款钱]成功|"
     r"拍(?:了|下了|好)|下单了|催发|单号|订单|快递到|物流到|查件|催单|"
-    r"发货了|发了没|没收到|补发|截图|paid\b",
+    r"发货了|发了没|没收到|补发|截图|到账|收款码|打款|钱打|改价|paid\b",
     re.I,
 )
-_BARGAIN = re.compile(r"便宜|优惠|议价|还价|少点|让价|打折|砍价|小刀|能刀|最低|降价")
+_BARGAIN = re.compile(r"便宜|优惠|议价|还价|少点|让价|打折|砍价|小刀|能刀|最低|降价|再(?:少|低|让|降)")
 _PRICE = re.compile(r"价|多少钱|多少米|几块|怎么卖|卖多少|包邮|运费|邮费|合计")
 _OFFER = re.compile(r"(?<![\d.])(\d{1,9})(?:\.(\d{1,2}))?(?=元|块|包邮|含邮|可以|行吗|能出|卖吗|成交|[?？]|$)")
 _FULFIL = re.compile(r"发货|寄送|怎么寄|快递|物流|交付|怎么发|多久发|怎么收|怎么给|什么时候发")
+_LAST_PRICE = re.compile(r"(?:刚才|刚刚|上次|上面|上回|之前|原来).{0,8}(?:价|多少|金额|报价)|那个价|这个价|说好的|按你说的")
+_REPEAT = re.compile(r"(?:麻烦|能否|能不能|能|可以)?再(?:说|讲|发|重复)(?:一次|一遍|下|一下)(?:吗)?[?。!]*$")
 
 
 def _money(cents):
@@ -63,7 +65,8 @@ def _compact(text):
 
 
 def _unsafe(text):
-    return _PRIVATE.search(text) or scrub(text) != text
+    return (_PRIVATE.search(text) or any(unicodedata.category(c) == "Cf" for c in text)
+            or scrub(text) != text)
 
 
 def _unsafe_label(product):
@@ -116,29 +119,51 @@ def _quote(product, qty, text, offers):
     return dict(intent="价格咨询", reply=reply, reason=reason, handoff=False, total=goods + shipping)
 
 
-def suggest(product: dict, text: str, qty: int):
-    """Return a local suggestion for one validated product and seller-selected quantity."""
+def _repeat_quote(product, qty, total, text):
+    reply = _priced(product, qty, total - product["shipping"])
+    if _FULFIL.search(text):
+        reply += _DELIVERY[product["delivery"]][0]
+    return dict(intent="价格咨询", reply=reply, total=total, handoff=False,
+                reason="沿用你确认已发出的整单报价。没有接受新出价或额外让价，请核对实际聊天记录。")
+
+
+def suggest(product: dict, text: str, qty: int, *, sent_total=None, topic=None):
+    """Use only validated seller-confirmed terms, never infer acceptance or a sale."""
     clean = _compact(text)
     if _unsafe(clean) or _unsafe_label(product):
         return _review("风险核对", "涉及隐私、外部交易或内部规则，请先脱敏并人工核实。")
-    if re.search(r"退款|退货|退钱|售后|换货|投诉|争议|纠纷|取消|维权|地址|拍错|换规格|人工|真人|别发|不要发", clean):
+    if re.search(r"退款|退货|退钱|售后|换货|投诉|争议|纠纷|取消|维权|地址|拍错|换(?:个)?(?:规格|颜色|款|型号|尺码)|人工|真人|别发|不要发", clean):
         return _review("人工处理", "请本人核实具体订单和售后要求，不根据聊天更改交易。")
     if _ORDER.search(clean):
         return _review("订单核对", "请在平台核对订单、实际付款和退款状态，买家消息不能证明付款。")
     if product["stock"] < qty:
         return _review("库存不足", "本地记录不足，请先核对实际库存，不承诺发货。")
+    if re.search(r"库存|有货|现货|还有吗|还在吗", clean):
+        return _review("库存核对", "本地库存未经平台同步，请核对实际可售数量后再回复。")
     quantities = re.findall(r"(\d+|[一二两三四五六七八九十百]+)(?:件|个|份|套)", clean)
     normal = str(qty) if qty > 10 else "一二三四五六七八九十"[qty - 1]
     if not clean or any(n.replace("两", "二") not in (str(qty), normal) for n in quantities):
         return _review("咨询待核对", "请补充问题，并核对买家需要的数量与所选数量。")
+    if sent_total is not None:
+        goods = sent_total - product["shipping"]
+        if not (product["floor"] or product["price"]) * qty <= goods <= product["price"] * qty:
+            return _review("报价待核对", "上次报价与本地规格不符，请结束会话并核对实际报价。")
+    elif topic == "price":
+        return _review("报价待核对", "缺少上次报价，请人工核实。")
     offers = _OFFER.findall(clean)
-    if offers or _PRICE.search(clean) or _BARGAIN.search(clean):
+    repeat = bool(_REPEAT.fullmatch(clean))
+    if repeat and not topic:
+        return _review("咨询待核对", "尚未确认发出过回复，请先核实买家指的是哪一条。")
+    last_price = _LAST_PRICE.search(clean)
+    if last_price and sent_total is None:
+        return _review("报价待核对", "没有本次会话内确认发出的报价，请核对之前的约定。")
+    if offers or _PRICE.search(clean) or _BARGAIN.search(clean) or (topic == "price" and repeat) or last_price:
+        if sent_total is not None:
+            return _repeat_quote(product, qty, sent_total, clean)
         return _quote(product, qty, clean, offers)
-    if _FULFIL.search(clean):
+    if _FULFIL.search(clean) or (repeat and topic == "delivery"):
         return dict(intent="交付咨询", reply=_DELIVERY[product["delivery"]][0],
                     reason="根据交付模板拟稿，具体进度和时效需要本人核实。", handoff=False, total=None)
-    if re.search(r"库存|有货|现货|还有吗|还在吗", clean):
-        return _review("库存核对", "本地库存未经平台同步，请核对实际可售数量后再回复。")
     faq = product["faq"].strip()
     public = _compact(faq)
     if (not public or _unsafe(public) or _ORDER.search(public)

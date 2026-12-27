@@ -25,7 +25,8 @@ def check_package(archive):
     """Stop the release before extracting or publishing an unexpected file."""
     docs = {'Yuban/README.md': ROOT/'README.md',
             'Yuban/QuickStart.txt': ROOT/'docs/assist-guide.md',
-            'Yuban/docs/assist-guide.md': ROOT/'docs/assist-guide.md'}
+            **{'Yuban/docs/'+f: ROOT/'docs'/f for f in (
+                'assist-guide.md','personal-seller.md','reconcile.md','vault.md')}}
     required = set(docs) | {'Yuban/Yuban.exe', 'Yuban/_internal/web/dist/index.html'}
     seen = set()
     for item in archive.infolist():
@@ -45,9 +46,10 @@ def check_package(archive):
                            'Yuban/_internal/base_library.zip'):
             if (not name.startswith('Yuban/_internal/')
                     or any(p.startswith(('.env', '.git')) or p in
-                           ('data', 'logs', 'backups', 'private', 'cookies', 'sessions', 'screenshots')
+                            ('data', 'logs', 'backups', 'private', 'cookies', 'sessions', 'screenshots',
+                             'browser_profiles', 'user_data', 'secrets', 'tokens', 'exports', 'accounts')
                            for p in parts)
-                    or re.search(r'\.(?:db|sqlite3?)(?:-.*)?$|\.(?:log|bak|pem|key|pfx|p12|zip|har|csv)$',
+                        or re.search(r'\.(?:db|sqlite3?)(?:-.*)?$|\.(?:log|bak|pem|key|pfx|p12|zip|har|csv|yuban|json|session)$',
                                  parts[-1])):
                 raise ValueError('Unexpected local data or configuration in Windows ZIP')
     if required or archive.testzip() is not None:
@@ -139,7 +141,85 @@ def check_readonly_form(page, press, fit, confirm):
         page.unroute(path,local)
 
 
-def check_assistant(page, tag, press, fit):
+def check_shop_wizard(page, press, fit, confirm):
+    """Mock the local API. Never call the provider or ask for real credentials."""
+    ui = page.get_by_test_id
+    actions = []
+    path = '**/api/readonly/*'
+    def local(route):
+        req = route.request
+        if req.method=='POST':
+            action = req.url.rsplit('/',1)[-1]
+            actions.append(action)
+            if action=='identify':
+                assert req.post_data_json['confirm'] is True
+                route.fulfill(json=dict(ticket='a'*32,nickname='店•••铺',suffix='1234',
+                    confirm_before=int(time.time())+120,expires=int(time.time())+3600))
+                return
+            if action=='bind':
+                assert req.post_data_json['ticket']=='a'*32
+            else:
+                assert action=='disconnect'
+        linked = bool(actions and actions[-1]=='bind')
+        route.fulfill(json=dict(personal=True,configured=True,ready=linked,connected=linked,
+            can_identify=not linked,expires=int(time.time())+600 if linked else 0,reasons=[]))
+    page.route(path,local)
+    try:
+        press(ui('assist-switch'))
+        press(ui('wizard-identify'))
+        confirm('取消')
+        expect(page.locator('.el-message-box')).to_have_count(0)
+        assert not actions
+        press(ui('wizard-identify'))
+        confirm('查询店铺')
+        expect(ui('wizard-candidate')).to_contain_text('1234')
+        fit()
+        press(ui('wizard-bind'))
+        confirm('确认连接')
+        expect(ui('wizard-state')).to_contain_text('店铺已核验')
+        press(ui('wizard-cancel'))
+        expect(ui('wizard-identify')).to_be_enabled()
+        assert actions==['identify','bind','disconnect']
+    finally:
+        page.unroute(path,local)
+
+
+def check_vault(page, tag, press, fit, tmp, confirm):
+    ui = page.get_by_test_id
+    def jump(key):
+        page.evaluate('key => location.hash=key',key)
+    jump('system')
+    key = secrets.token_urlsafe(18)
+    ui('vault-key').fill(key)
+    ui('vault-repeat').fill(key)
+    with page.expect_download() as event:
+        press(ui('vault-save'))
+    backup = tmp/(tag+'.yuban')
+    event.value.save_as(backup)
+    assert all(s.encode() not in backup.read_bytes() for s in (key,'书房小铺','收纳袋'))
+    press(ui('vault-load-mode'))
+    ui('vault-file').set_input_files(backup)
+    ui('vault-key').fill(key+'x')
+    press(ui('vault-load'))
+    expect(ui('vault-error')).to_be_visible()
+    expect(ui('vault-key')).to_have_value('')
+    ui('vault-prefix').fill('迁移')
+    ui('vault-key').fill(key)
+    press(ui('vault-load'))
+    confirm('恢复为暂停档案')
+    expect(ui('vault-result')).to_contain_text('已恢复 1')
+    fit()
+    jump('access')
+    ui('profile-select').select_option(label='迁移书房小铺')
+    expect(ui('profile-risk')).to_contain_text('恢复店铺')
+    expect(ui('access-channel')).to_have_value('local')
+    press(ui('profile-remove'))
+    confirm('删除档案')
+    expect(ui('profile-select').locator('option')).to_have_count(1)
+    print(tag,'encrypted backup, wrong passphrase and paused copy passed')
+
+
+def check_assistant(page, tag, press, fit, tmp):
     ui = page.get_by_test_id
     def capture(name):
         page.locator('.success-toast').last.wait_for(state='hidden')
@@ -160,12 +240,31 @@ def check_assistant(page, tag, press, fit):
     press(ui('assist-save'))
     press(ui('assist-rehearse'))
     expect(ui('assist-rehearsal')).to_contain_text('105')
-    ui('assist-text').fill('92 包邮')
+    expect(ui('personal-inbox')).to_have_attribute('href','https://www.goofish.com/im')
+    press(ui('personal-open'))
+    ui('personal-text').fill('测试 https://example.org')
+    press(ui('personal-use'))
+    expect(ui('personal-notice')).to_be_visible()
+    expect(ui('assist-text')).to_have_value('')
+    ui('personal-text').fill('92 包邮')
+    press(ui('personal-use'))
+    expect(ui('assist-text')).to_have_value('92 包邮')
     press(ui('assist-generate'))
     expect(ui('assist-draft')).to_contain_text('98')
     expect(ui('assist-copy')).to_be_visible()
     fit()
     capture('assistant')
+    press(ui('assist-sent'))
+    expect(ui('assist-context')).to_contain_text('98')
+    ui('assist-text').fill('再便宜点')
+    press(ui('assist-generate'))
+    expect(ui('assist-draft')).to_contain_text('98')
+    press(ui('assist-end'))
+    expect(ui('assist-context')).to_have_count(0)
+    press(ui('assist-takeover'))
+    expect(ui('assist-text')).to_be_disabled()
+    press(ui('assist-end'))
+    expect(ui('assist-text')).to_be_enabled()
     first = ui('profile-select').input_value()
     press(ui('assist-review'))
     press(ui('readonly-example'))
@@ -180,6 +279,46 @@ def check_assistant(page, tag, press, fit):
     expect(ui('readonly-result')).to_contain_text('0.01')
     fit()
     capture('readonly')
+    def paste(amounts):
+        ui('readonly-paste').evaluate("""(el,value) => {
+            const clip = new DataTransfer()
+            clip.setData('text/plain',value)
+            el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:clip,cancelable:true}))
+        }""", amounts)
+    paste('应付 99\n实付 99\n多余行')
+    expect(ui('readonly-paste-note')).to_contain_text('未填入')
+    expect(ui('readonly-paid')).to_have_value('104.99')
+    paste('应付 99\n实付 99\n已退金额 0')
+    expect(ui('readonly-paid')).to_have_value('99')
+    expect(ui('readonly-payment')).to_have_value('unknown')
+    ui('readonly-payment').select_option('paid')
+    ui('readonly-refund').select_option('none')
+    ui('readonly-adjust').check()
+    for key,val in [('agreed','95'),('discount','1'),('freight','5')]:
+        ui('readonly-'+key).fill(val)
+    ui('readonly-confirmed').check()
+    press(ui('readonly-compare'))
+    expect(ui('readonly-result')).to_contain_text('未发现差异')
+    fit()
+    link='https://www.goofish.com/item?id=123456'
+    press(ui('readonly-map-toggle'))
+    ui('readonly-map-item').fill(link+'&sample=ignored')
+    press(ui('readonly-map-save'))
+    confirm('保存关联')
+    expect(ui('readonly-map-open')).to_have_attribute('href',link)
+    page.evaluate("location.hash='assist'")
+    press(ui('personal-open'))
+    ui('personal-text').fill(link)
+    press(ui('personal-use'))
+    expect(ui('personal-pick')).to_have_count(1)
+    press(ui('personal-pick'))
+    press(ui('assist-review'))
+    expect(ui('readonly-map-open')).to_have_attribute('href',link)
+    press(ui('readonly-map-toggle'))
+    press(ui('readonly-map-remove'))
+    confirm('解除关联')
+    expect(ui('readonly-map-open')).to_have_count(0)
+    press(ui('readonly-example'))
     press(ui('readonly-clear'))
     expect(ui('readonly-paid')).to_have_value('')
     press(ui('readonly-authorized'))
@@ -196,10 +335,11 @@ def check_assistant(page, tag, press, fit):
     print(tag,'manual comparison, discrepancy and disabled remote access passed')
     press(ui('profile-add'))
     ui('profile-name').fill('另一家店')
+    ui('profile-channel').select_option('partner')
     press(ui('profile-create'))
     expect(ui('assist-template-card')).to_be_visible()
     expect(ui('assist-product')).to_have_count(0)
-    press(ui('assist-switch'))
+    check_shop_wizard(page,press,fit,confirm)
     press(ui('profile-remove'))
     confirm('删除档案')
     expect(ui('profile-select')).to_have_value(first)
@@ -233,6 +373,7 @@ def check_assistant(page, tag, press, fit):
     page.reload()
     expect(ui('check-reply')).to_have_value('documented')
     expect(ui('access-channel')).to_have_value('official')
+    check_vault(page,tag,press,fit,tmp,confirm)
     press(ui('profile-remove'))
     confirm('删除档案')
     expect(ui('profile-create')).to_be_visible()
@@ -272,7 +413,7 @@ def run(page, url, mobile, password, tmp):
     expect(page.locator('.content')).to_be_visible()
     page.screenshot(path=BUILD/(tag+'-dashboard.png'))
     fit()
-    check_assistant(page,tag,press,fit)
+    check_assistant(page,tag,press,fit,tmp)
     nav('sim')
     ui('sim-sku').select_option('sku-year' if mobile else 'sku-month')
     ui('sim-buyer').fill('演练乙' if mobile else '演练甲')

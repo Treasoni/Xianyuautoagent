@@ -12,6 +12,7 @@ import httpx
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
+from . import assist
 from .db import tx, one, rows, uid, now, frozen, audit, problem
 
 router = APIRouter()
@@ -38,6 +39,8 @@ def configure(c: Channel):
     if c.enabled and not os.getenv(c.target_env):
         problem('请先在运行环境中配置通知目标，再启用')
     with tx() as db:
+        if c.enabled and assist.is_paused():
+            problem('已暂停，暂不能启用外发',409)
         if c.shop_id not in ('','*') and not one(db, "SELECT 1 FROM shops WHERE id=?", (c.shop_id,)):
             problem('店铺不存在')
         if c.id and not one(db,"SELECT 1 FROM channels WHERE id=?", (c.id,)):
@@ -73,6 +76,8 @@ def preview(channel_id: str, p: Preview):
         problem('通知渠道不存在',404)
     text = '【鱼伴 · 模拟交易】测试通知，订单尾号 0821，发货回执待核实。请前往工作台查看。'
     if p.send:
+        if assist.is_paused():
+            problem('已暂停，暂不能测试外发',409)
         if not c['enabled']:
             problem('请先启用渠道')
         try:
@@ -120,7 +125,7 @@ def send(channel, text):
 def dispatch():
     """Claim one task, close DB transaction before I/O. Never replay ambiguous sends."""
     with tx() as db:
-        if frozen(db):
+        if frozen(db) or assist.is_paused():
             return
         work = one(db, """SELECT o.id,o.attempts,c.kind,c.target_env,a.level,a.order_id,a.shop_id
               FROM outbox o JOIN channels c ON o.channel_id=c.id JOIN audit_events a ON a.id=o.event_id
@@ -136,13 +141,20 @@ def dispatch():
     text = f"【鱼伴 · 模拟交易】{severity} · 店铺尾号 {work['shop_id'][-4:]} · 订单尾号 {work['order_id'][-4:] or '—'}。请在工作台核对。"
     status = 'sent'
     try:
+        with tx(False) as db:
+            if assist.is_paused() or not one(db, """SELECT 1 FROM outbox o
+                    JOIN channels c ON c.id=o.channel_id
+                    WHERE o.id=? AND o.status='running' AND c.enabled=1""", (work["id"],)):
+                return
         send(work,text)
     except (httpx.ConnectError, httpx.ConnectTimeout):
         status = 'pending' if work['attempts'] < 2 else 'failed'
     except Exception:
         status = 'failed'
     with tx() as db:
-        db.execute("UPDATE outbox SET status=?,next_at=? WHERE id=?",
-                   (status,int(time.time())+30*(1+work['attempts']),work['id']))
+        changed = db.execute("UPDATE outbox SET status=?,next_at=? WHERE id=? AND status='running'",
+                             (status,int(time.time())+30*(1+work['attempts']),work['id']))
+        if not changed.rowcount:
+            return
         audit(db,'','通知投递',f"{work['kind']} · {status}",work['order_id'],
               'warn' if status=='failed' else 'info')

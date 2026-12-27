@@ -3,6 +3,7 @@ import {computed} from 'vue'
 import {ArrowUpRight, ArrowRight, CheckCircle2, Plus, FlaskConical, ShoppingBag, MessagesSquare, ClipboardCheck, PackageOpen, CircleDollarSign, Store} from 'lucide-vue-next'
 import {state,shop,orders,dialogs,skus,todos,go,skuName,shopName,openOrder,timestamp} from './store'
 import {summary,date,money} from './model'
+import {BookOpenCheck,MessageSquareText} from 'lucide-vue-next'
 const today=computed(()=>new Date(timestamp.value))
 const todayOrders=computed(()=>orders.value.filter(o=>new Date(o.created_at).toDateString()===today.value.toDateString()))
 const amount=computed(()=>todayOrders.value.reduce((s,o)=>s+(o.payment==='paid'?o.amount:0),0))
@@ -18,11 +19,22 @@ const shops=computed(()=>state.value.shops.filter(s=>!shop.value||s.id===shop.va
 <div class="stack">
   <section class="hero">
     <div><div class="eyebrow">{{today.toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'})}}</div>
-    <h1>欢迎回来，管理员</h1>
-    <p>已启用 {{shops.filter(s=>s.enabled).length}} 家模拟店铺，共有 {{skus.length}} 个商品规格。</p>
-    <button class="btn lime" data-testid="start-sim" @click="go('sim')"><FlaskConical/>开始模拟交易<ArrowRight/></button></div>
+    <h1>今天从哪里开始？</h1>
+    <p>选商品，写回复，先在本机试一单。<br>当前未连接闲鱼，不会给买家发消息。</p>
+    <button class="btn lime" data-testid="start-assist" @click="go('assist')"><MessageSquareText/>仅生成建议<ArrowRight/></button></div>
     <img src="/sea.svg" alt="">
   </section>
+  <div class="entry-links">
+    <button class="card start-link" data-testid="start-access" @click="go('access')">
+      <span class="tile blue"><BookOpenCheck/></span>
+      <span class="fill"><b>连接真实店铺</b><small>先核验渠道与权限，当前仅记录接入进度</small></span><ArrowRight/>
+    </button>
+    <button class="card start-link" data-testid="start-sim" @click="go('sim')">
+      <span class="tile mint"><FlaskConical/></span>
+      <span class="fill"><b>开始模拟交易</b><small>用示例商品练习咨询、议价、付款和发货</small></span><ArrowRight/>
+    </button>
+  </div>
+  <div class="heading"><h2>模拟店铺概览</h2><small>已启用 {{shops.filter(s=>s.enabled).length}} 家 · {{skus.length}} 个商品规格</small></div>
   <div class="metrics">
     <button class="card metric" v-for="item in stats" :key="item.title" @click="go(item.link)">
       <div class="row"><span class="tile" :class="item.color"><component :is="item.icon"/></span>{{item.title}}<ArrowUpRight class="push"/></div>
@@ -59,3 +71,11 @@ const shops=computed(()=>state.value.shops.filter(s=>!shop.value||s.id===shop.va
   </section>
 </div>
 </template>
+<style scoped>
+.entry-links{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.start-link{display:flex;align-items:center;gap:15px;padding:19px 21px;text-align:left}
+.start-link:hover{border-color:#88c2b1;background:#fbfffe}
+.start-link b{font-size:16px}.start-link small{margin-top:3px;font-size:13px}
+.start-link>svg{color:var(--brand)}
+@media(max-width:760px){.entry-links{grid-template-columns:1fr;gap:10px}.start-link{padding:14px;gap:10px}.start-link small{font-size:12px}}
+</style>

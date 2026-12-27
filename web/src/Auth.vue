@@ -26,7 +26,7 @@ async function submit(){
   <section class="poster">
     <div class="brand"><img src="/fish.svg" alt="">鱼伴</div>
     <div>
-      <p class="overline">闲鱼客服 · 模拟工作台</p>
+      <p class="overline">本地辅助客服 · 模拟交易</p>
       <h1>从第一声问候，<br>到每一次交付。</h1>
       <img src="/sea.svg" alt="" class="scene">
     </div>
@@ -37,7 +37,7 @@ async function submit(){
       <div class="brand"><img src="/fish.svg" alt="">鱼伴</div>
       <div class="auth-badge"><ShieldCheck :size="17"/> 个人工作台</div>
       <h1>{{setup?'设置管理员密码':'欢迎回来'}}</h1>
-      <p>{{setup?'首次使用，创建密码后即可体验模拟交易。':'输入管理员密码，继续管理你的模拟店铺。'}}</p>
+      <p>{{setup?'创建本机密码，体验客服建议和模拟交易。':'输入管理员密码，进入本地工作台。'}}</p>
       <label>管理员密码
         <span class="secret"><LockKeyhole :size="17"/>
           <input data-testid="password" v-model="password" :type="visible?'text':'password'" :autocomplete="setup?'new-password':'current-password'" :placeholder="setup?'至少 10 个字符':'输入密码'" required>

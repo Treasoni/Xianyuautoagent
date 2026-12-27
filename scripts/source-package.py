@@ -10,7 +10,9 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 ENTRY = (
     'launcher.py requirements.txt requirements-dev.txt Dockerfile .dockerignore compose.yaml '
-    '.env.example .gitignore README.md docs/contracts.md '
+    '.env.example .gitignore README.md docs/contracts.md docs/assist-guide.md '
+    'fish/assist.py fish/advice.py fish/safety.py '
+    'tests/test_advice.py tests/test_assist.py tests/test_safety.py '
     'fish/__init__.py fish/db.py fish/notify.py fish/chat.py fish/chat_rules.py '
     'fish/chat_models.py fish/archive.py fish/identity.py fish/main.py fish/trade.py '
     'scripts/package.ps1 scripts/docker-smoke.py scripts/soak.py scripts/build-check.py '
@@ -20,9 +22,10 @@ ENTRY = (
     'web/package.json web/package-lock.json web/tsconfig.json web/index.html web/vite.config.ts '
     'web/public/fish.svg web/public/sea.svg web/src/style.css web/src/main.ts '
     'web/src/store.ts web/src/model.ts web/src/model.test.ts '
+    'web/src/assist.ts web/src/advice.ts web/src/advice.test.ts '
 ).split()
 ENTRY += ['web/src/'+name+'.vue' for name in (
-    'App Audit Auth Chat Config Home Inventory OrderPanel OrderView Orders System'
+    'App Assistant AssistWorkspace Audit Auth Chat Config Home Inventory OrderPanel OrderView Orders System'
 ).split()]
 
 

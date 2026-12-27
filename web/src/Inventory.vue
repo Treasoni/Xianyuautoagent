@@ -50,7 +50,7 @@ function save(){
 <template>
 <div class="stack">
   <template v-if="route==='shops'">
-    <div class="heading"><div><h1>我的店铺</h1><p>每个店铺代表一个独立的模拟账号，无需绑定真实闲鱼账号。</p></div><button class="btn primary" @click="editShop()"><Plus/>新建店铺</button></div>
+    <div class="heading"><div><h1>我的店铺</h1><p>这里只管理模拟店铺。想核对真实店铺权限？<a class="text" href="#access">前往店铺接入</a></p></div><button class="btn primary" @click="editShop()"><Plus/>新建店铺</button></div>
     <div class="grid-cards">
       <section class="card padded stack" v-for="s in shops" :key="s.id">
         <div class="row"><span class="tile mint"><Store/></span><h2 class="fill">{{s.name}}</h2><span class="chip" :class="s.enabled?'mint':'muted'">{{s.enabled?'已启用':'已停用'}}</span></div>

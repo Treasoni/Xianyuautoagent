@@ -21,6 +21,40 @@ BUILD = ROOT / 'build'
 SILENT = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 
+def check_package(archive):
+    """Stop the release before extracting or publishing an unexpected file."""
+    docs = {'Yuban/README.md': ROOT/'README.md',
+            'Yuban/QuickStart.txt': ROOT/'docs/assist-guide.md',
+            'Yuban/docs/assist-guide.md': ROOT/'docs/assist-guide.md'}
+    required = set(docs) | {'Yuban/Yuban.exe', 'Yuban/_internal/web/dist/index.html'}
+    seen = set()
+    for item in archive.infolist():
+        name = item.filename.replace(chr(92), '/')
+        parts = name.lower().rstrip('/').split('/')
+        if (parts[0] != 'yuban' or any(p in ('', '..', '.') or ':' in p for p in parts)
+                or name.lower() in seen):
+            raise ValueError('Unexpected ZIP path or duplicate entry')
+        seen.add(name.lower())
+        if item.is_dir():
+            continue
+        required.discard(name)
+        if name in docs:
+            if archive.read(item).replace(b'\r\n', b'\n') != docs[name].read_bytes().replace(b'\r\n', b'\n'):
+                raise ValueError('Packaged documentation differs from the reviewed source')
+        elif name not in ('Yuban/Yuban.exe', 'Yuban/_internal/certifi/cacert.pem',
+                           'Yuban/_internal/base_library.zip'):
+            if (not name.startswith('Yuban/_internal/')
+                    or any(p.startswith(('.env', '.git')) or p in
+                           ('data', 'logs', 'backups', 'private', 'cookies', 'sessions', 'screenshots')
+                           for p in parts)
+                    or re.search(r'\.(?:db|sqlite3?)(?:-.*)?$|\.(?:log|bak|pem|key|pfx|p12|zip|har|csv)$',
+                                 parts[-1])):
+                raise ValueError('Unexpected local data or configuration in Windows ZIP')
+    if required or archive.testzip() is not None:
+        raise ValueError('Incomplete or corrupt Windows ZIP')
+    print('Windows ZIP file list and bundled guides checked')
+
+
 @contextmanager
 def serve(program, directory, port):
     env = {k:v for k,v in os.environ.items() if not k.startswith('FISH_')}
@@ -49,6 +83,79 @@ def serve(program, directory, port):
         if proc.poll() is None:
             proc.terminate()
         proc.wait(timeout=15)
+
+
+def check_assistant(page, tag, press, fit):
+    ui = page.get_by_test_id
+    def capture(name):
+        page.locator('.success-toast').last.wait_for(state='hidden')
+        page.evaluate('window.scrollTo(0,0)')
+        page.screenshot(path=BUILD/(tag+'-'+name+'.png'),full_page=True)
+    def confirm(name):
+        press(page.locator('.el-message-box').get_by_role('button',name=name,exact=True))
+    press(ui('start-assist'))
+    expect(ui('profile-create')).to_be_visible()
+    fit()
+    ui('profile-name').fill('书房小铺')
+    press(ui('profile-create'))
+    expect(page.locator('[data-testid^="assist-template-"]')).to_have_count(5)
+    fit()
+    press(ui('assist-template-parcel'))
+    expect(ui('assist-price')).to_have_value('99')
+    fit()
+    press(ui('assist-save'))
+    press(ui('assist-rehearse'))
+    expect(ui('assist-rehearsal')).to_contain_text('105')
+    ui('assist-text').fill('92 包邮')
+    press(ui('assist-generate'))
+    expect(ui('assist-draft')).to_contain_text('98')
+    expect(ui('assist-copy')).to_be_visible()
+    fit()
+    capture('assistant')
+    first = ui('profile-select').input_value()
+    press(ui('profile-add'))
+    ui('profile-name').fill('另一家店')
+    press(ui('profile-create'))
+    expect(ui('assist-template-card')).to_be_visible()
+    expect(ui('assist-product')).to_have_count(0)
+    press(ui('assist-switch'))
+    press(ui('profile-remove'))
+    confirm('删除档案')
+    expect(ui('profile-select')).to_have_value(first)
+    press(ui('assist-switch'))
+    expect(ui('assist-text')).to_have_value('')
+    expect(ui('assist-draft')).to_have_count(0)
+    ui('assist-text').fill('我已付款，请发货')
+    press(ui('assist-generate'))
+    expect(ui('assist-draft')).to_contain_text('需要人工处理')
+    expect(ui('assist-copy')).to_have_count(0)
+    press(ui('safety-toggle'))
+    expect(ui('assist-text')).to_be_disabled()
+    expect(ui('assist-draft')).to_have_count(0)
+    press(ui('safety-toggle'))
+    confirm('恢复本地处理')
+    expect(ui('assist-rehearse')).to_be_enabled()
+    press(ui('profile-risk'))
+    expect(ui('assist-rehearse')).to_be_disabled()
+    press(ui('profile-risk'))
+    confirm('确认恢复')
+    expect(ui('assist-rehearse')).to_be_enabled()
+    press(ui('assist-switch'))
+    ui('access-channel').select_option('official')
+    ui('check-reply').select_option('documented')
+    with page.expect_response('**/api/assist/accounts') as response:
+        press(ui('access-save'))
+    assert response.value.json()['checks']['reply']=='documented'
+    expect(ui('access-save')).to_be_enabled()
+    fit()
+    capture('access')
+    page.reload()
+    expect(ui('check-reply')).to_have_value('documented')
+    expect(ui('access-channel')).to_have_value('official')
+    press(ui('profile-remove'))
+    confirm('删除档案')
+    expect(ui('profile-create')).to_be_visible()
+    print(tag,'local onboarding, quote, rehearsal, emergency stop and access records passed')
 
 
 def run(page, url, mobile, password, tmp):
@@ -84,6 +191,7 @@ def run(page, url, mobile, password, tmp):
     expect(page.locator('.content')).to_be_visible()
     page.screenshot(path=BUILD/(tag+'-dashboard.png'))
     fit()
+    check_assistant(page,tag,press,fit)
     nav('sim')
     ui('sim-sku').select_option('sku-year' if mobile else 'sku-month')
     ui('sim-buyer').fill('演练乙' if mobile else '演练甲')
@@ -158,7 +266,7 @@ def main():
         program = [sys.executable, str(ROOT/'launcher.py')]
         if cli.zip:
             with zipfile.ZipFile(cli.zip) as archive:
-                assert archive.testzip() is None
+                check_package(archive)
                 archive.extractall(tmp)
             program = [str(tmp/'Yuban'/'Yuban.exe')]
         if cli.exe:

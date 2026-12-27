@@ -13,6 +13,7 @@ export type Notice = {id:string;shop_id:string;order_id:string;level:string;deta
 export type Channel = {id:string;shop_id:string;kind:string;target_env:string;events:string;enabled:Flag}
 export type Audit = {id:string;shop_id:string;kind:string;detail:string;order_id:string;level:string;created_at:string}
 export interface Snapshot {
+  paused?:boolean;serial?:number
   shops:Shop[];skus:Sku[];pools:Pool[];orders:Order[];conversations:Dialog[];messages:Message[]
   models:Profile[];usage:Usage[];quotes:Quote[];notices:Notice[];channels:Channel[];audit:Audit[];frozen:boolean
 }

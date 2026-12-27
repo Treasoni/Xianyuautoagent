@@ -14,6 +14,7 @@ import httpx
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
 
+from . import assist
 from .db import audit, now, one, problem, scrub, tx, uid
 
 router = APIRouter()
@@ -94,6 +95,8 @@ def save_profile(data: Profile):
         if data.id and not one(db, "SELECT id FROM models WHERE id=?", (data.id,)):
             problem("模型配置不存在", 404)
         if data.enabled:
+            if assist.is_paused():
+                problem("已暂停，暂不能启用模型", 409)
             db.execute("UPDATE models SET enabled=0 WHERE shop_id=? AND expert=?",
                        (data.shop_id, data.expert))
         model_id = data.id or uid()
@@ -200,7 +203,7 @@ def _interpret(result, text, expert):
     result.cents = cents
 
 
-def invoke(profile, expert, context=None):
+def invoke(profile, expert, context=None, *, receipt=None):
     if context is None:
         messages = [{"role": "user", "content": "回复 OK 测试连接。"}]
     else:
@@ -221,6 +224,14 @@ def invoke(profile, expert, context=None):
     if not _LIMIT.acquire(timeout=1):
         return Result(error="模型繁忙", retry=True)
     try:
+        # The worker may have waited for a slot through a pause and resume.
+        with tx(False) as db:
+            if assist.is_paused() or one(db, "SELECT * FROM models WHERE id=? AND enabled=1",
+                                        (profile["id"],)) != profile:
+                return Result(error="工作台已暂停或模型配置已变更")
+            if receipt and not one(db, "SELECT 1 FROM chat_receipts WHERE id=? AND status='running'",
+                                   (receipt,)):
+                return Result(error="回复任务已取消")
         response = _request(profile, payload)
         usage = response.get("usage") or {}
         result.input_tokens = _tokens(usage.get("prompt_tokens"))

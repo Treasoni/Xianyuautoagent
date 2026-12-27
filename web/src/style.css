@@ -120,6 +120,13 @@ header.row{height:68px;padding:0 30px;background:#fff;border-bottom:1px solid va
 .picker svg:first-child{left:12px}.picker svg:last-child{right:10px}
 .picker select{appearance:none;max-width:195px;padding:7px 34px 7px 37px;min-height:37px}
 .bell{position:relative}
+.halt{padding:6px 10px;min-height:36px;font-size:13px}
+.account-label{max-width:156px;font-weight:500}
+@media(max-width:1260px){header .runtime{display:none}}
+@media(max-width:890px){header .link-state{display:none}}
+@media(max-width:760px){header .halt{padding:5px 8px;font-size:12px;gap:4px}.account-label{max-width:22vw}}
+@media(max-width:490px){header .picker select{max-width:27vw;padding:6px 18px 6px 7px}header .picker svg:first-child{display:none}header .picker svg:last-child{right:3px}header .halt svg{display:none}}
+@media(max-width:370px){header.row .bell{display:none}header .picker select{max-width:24vw}header .chip svg{display:none}}
 .bell i{position:absolute;top:5px;right:5px;background:#ed8658;outline:2px solid white}
 .content{padding:25px 30px 50px;max-width:1480px;margin:auto;outline:none}
 .content>.warning{margin-bottom:15px}

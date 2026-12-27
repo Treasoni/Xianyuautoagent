@@ -1,4 +1,4 @@
-# T-02 开发接口约定
+# 鱼伴开发接口约定
 
 首版 M1–M7 为单实例模拟环境。所有写入只通过 FastAPI 后端。模型和通知需显式配置启用。前端在 web/，Python 后端在 fish/，测试在 tests/。空库使用 0001_sim 建表，未知数据库版本拒绝启动。恢复采用事务导入，失败回滚。健康检查 GET /api/health 提供版本和模拟环境标记。生产进程关闭了公开的接口文档，字段校验见对应模块的 Pydantic 定义。
 
@@ -7,6 +7,21 @@
 API 同源 /api 前缀，JSON，成功直接返回对象，错误 HTTP 4xx {"detail":"中文原因"}。所有 ID 为字符串，时间 ISO UTC 字符串，金额整数分。写操作使用 POST 和 X-Requested-With: fish，cookie 会话。GET /api/state 为仪表盘全量快照，对应以下数组（按时间倒序，布尔字段 0/1）。SSE GET /api/stream 在变更后 message 事件触发前端刷新。GET /api/auth 返回 {setup:boolean,authenticated:boolean}，setup 为 true 需设置密码。POST /api/setup、/api/login {password} 至少 10 位。POST /api/logout {}。本节和通用存储由主线程负责。
 
 Python 模块均使用 from .db import tx, one, rows, uid, now, audit, problem, scrub。with tx() as db: 打开 sqlite3.Connection（row_factory=sqlite3.Row，写用 BEGIN IMMEDIATE，异常自动回滚），tx(False) 只读。one(db, sql, params=()) 返回 dict 或 None，rows 同签名返回 list[dict]。uid() 返回随机字符串，now() 返回 ISO。problem(msg, status=400) 直接抛 HTTPException。scrub(text) 脱敏。audit(db, shop_id, kind, detail, order_id='', level='info') 记录日志并生成通知待办，kind 中文，level 为 info/warn/critical，detail 为字符串。业务模块各自提供 SCHEMA (sqlite 建表字符串)，router (FastAPI APIRouter，无 /api 前缀)，snapshot(db) 返回 dict 合并入 state，由主线程统一注册、鉴权和调用。不要在写事务内调用其他 tx 或网络。日志 audit 数组字段 id,shop_id,kind,detail,order_id,level,created_at。GET /api/audit?shop_id=&q=&level=&kind=&start=&end=&page=1 返回 {items,total} 每页 50；/api/audit/exports 同参数 GET CSV。
+
+## 本地辅助客服与暂停保护（v0.2.0）
+
+独立的 `assist.db` 由 `fish/assist.py` 初始化。以下路径均以 `/api/assist` 为前缀，需管理员会话，写入和预演使用既有同源请求头。辅助档案不进入模拟快照、JSON 备份或重置。金额用整数分，咨询不持久化。所有渠道的真实执行能力恒为关闭。
+
+| 路径 | 请求与约束 |
+| --- | --- |
+| GET 根路径 | 返回 `accounts, products, capabilities, paused, live_enabled`。每项能力含 `key,label,reason,enabled`。人工记录不影响 enabled。 |
+| POST /accounts | `name,channel,checks,scope,edition,reference,expires`，编辑带 id、version。channel 为 local、official 或 partner。核验状态为 pending、requested、unavailable 或 documented。材料仅填摘要、文档版本和自编代号。日期 YYYY-MM-DD 按北京时间计算，可留空。 |
+| POST /accounts/{id}/risk、/accounts/{id}/remove | 前者带 version 和 blocked，后者带 version。删除档案级联删除该档案的规格。 |
+| POST /products、/products/{id}/remove | 保存用 `account_id,delivery,name,variant,price,floor,shipping,stock,faq`，编辑带 id、version。floor 为单件底价，null 时禁止让价。shipping 整单收一次。删除带 account_id 和 version。 |
+| POST /draft、/rehearse | `account_id,product_id,version,qty`，version 为商品版本，qty 为 1 至 100。草稿另带 text，返回 intent、reply、reason、handoff、total。预演按标价返回 steps、reply、total、blocked、reason。均只读，无模型、通知、支付或交付。 |
+| POST /pause | `{paused:boolean}`。持久化全局暂停并取消待发，正在外发的通知标记 unknown，取消在途模型回应，禁用模型和渠道。恢复不重放。 |
+
+过期、暂停与版本冲突返回 409，商品不属于指定店铺返回 404。GET /api/state 增加 paused、serial 和 live_enabled。GET /api/health 保留 simulation=true 并标注 live_enabled=false。暂停与模拟备份恢复后的冻结分别生效。
 
 ## 交易服务 fish/trade.py
 

@@ -13,7 +13,7 @@ from typing import Annotated
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from . import chat_models as models
+from . import assist, chat_models as models
 from .chat_rules import dispatch_answer, intents, offer_quote, product_answer, validate_quote
 from .db import audit, frozen, now, one, problem, rows, scrub, tx, uid
 
@@ -218,7 +218,7 @@ def _current(db, job):
     sku = one(db, """SELECT k.* FROM skus k JOIN shops s ON k.shop_id=s.id
         WHERE k.id=? AND s.id=? AND s.enabled=1""", (conv["sku_id"], conv["shop_id"]))
     profiles = _profiles(db, job["shop_id"], job["experts"].split(","))
-    valid = (not frozen(db) and not conv["human"] and conv["version"] == job["version"]
+    valid = (not frozen(db) and not assist.is_paused() and not conv["human"] and conv["version"] == job["version"]
              and sku and sku["version"] == job["sku_version"] and _bindings(profiles) == job["bindings"])
     return conv, sku, profiles, valid
 
@@ -239,7 +239,7 @@ def _run(key):
 
     # Network I/O must not hold a write lock or block a handoff.
     with ThreadPoolExecutor(max_workers=len(calls), thread_name_prefix="expert") as workers:
-        tasks = {k: workers.submit(models.invoke, p, k, context) for k, p in calls.items()}
+        tasks = {k: workers.submit(models.invoke, p, k, context, receipt=key) for k, p in calls.items()}
         results = {k: task.result() for k, task in tasks.items()}
     with tx() as db:
         if not one(db, "SELECT 1 FROM chat_receipts WHERE id=? AND status='running'", (key,)):
@@ -303,7 +303,7 @@ def _deliver(db, job, conv, sku, profiles, advice):
 def retry_pending():
     """Claim at most one due job. Recheck all preconditions before network I/O."""
     with tx() as db:
-        if frozen(db):
+        if frozen(db) or assist.is_paused():
             return
         job = one(db, """SELECT id FROM chat_receipts WHERE status='retry' AND next_at<=?
             ORDER BY next_at LIMIT 1""", (int(time.time()),))

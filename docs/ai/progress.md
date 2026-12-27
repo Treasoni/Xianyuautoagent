@@ -16,6 +16,8 @@ T-07 已发布 [v0.1.0](https://github.com/Treasoni/Xianyuautoagent/releases/tag
 
 T-08 修正卖家接管的测试时序，等待正确角色的输入框就绪，保留发消息和回显断言。程序本身没有改动。
 
+T-09 已完成 development P5 交接，形成 v0.2.0 本地候选版。三入口、独立多店档案、八项核验、五类商品预演、本地报价和暂停保护可在无凭据条件下使用。已提供[入门说明](../assist-guide.md)。发布跟踪见 T-10。
+
 ## 正在进行
 
 参见[任务表](tasks.md)。交接时关联任务编号与实际改动。
@@ -40,10 +42,14 @@ T-07 已运行 `python .ai/agent.py verify --run release T-07`，五项通过。
 
 T-08 再次运行 `python scripts/browser-test.py --zip dist/Yuban-Windows-x64.zip` 和 `python .ai/agent.py verify --run release T-07`，均通过。用 Playwright 在临时测试页面将切换卖家会话的事件延迟 600 毫秒后重跑，人工回复及后续退款流程通过。
 
+T-09 执行 `python .ai/agent.py verify --run development T-09`，后端 127 项、前端 23 项、生产构建、打包静态检查和浏览器回归全部通过。后端有既有测试客户端弃用警告。执行 `pwsh -File scripts/package.ps1 -Versioned -SkipWebBuild` 和 `python scripts/browser-test.py --zip dist/v0.2.0/Yuban-Windows-x64.zip`，实际解压 EXE 后通过桌面、移动和管理流程。验证跨档案隔离、底价和运费计算、付款声明转人工、暂停恢复、模拟回调重放等。
+
+T-09 使用临时测试脚本 `python build/t09_upgrade.py` 在独立目录运行新旧两版便携包。原管理员登录、已付款订单、旧回调重放、旧 JSON 恢复及辅助档案隔离均通过。检查 ZIP 文件清单、标准证书与运行库，未发现用户数据库、个人目录或私有配置。旧程序及其原有数据未用于测试。执行 `git diff --check` 未见空白错误。
+
 ## 当前问题
 
 容器实测、第二台 Windows 机器、真实外部服务和 24 小时连续运行未验证。详见[已知问题](issues.md)。
 
 ## 下一步
 
-在目标主机复验 Docker 与持续运行。接入真实闲鱼前，另行确认账号资质、授权接口、数据边界和真实履约的对账机制。
+T-09 后续需按自有店铺和类目取得对应渠道的书面许可，先验证商品、订单、付款和退款的只读查询，另行核实私信读写、改价、内容交付与发货权限。安排新手可用性测试。在目标主机复验 Docker 与持续运行。

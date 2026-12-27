@@ -1,10 +1,12 @@
 import { computed, ref, shallowRef } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { routeShop, type Snapshot, type Order } from './model'
+import type { Account } from './assist'
 
 const empty:Snapshot = {shops:[],skus:[],pools:[],orders:[],conversations:[],messages:[],models:[],usage:[],quotes:[],notices:[],channels:[],audit:[],frozen:false}
 export const state=shallowRef<Snapshot>(empty)
 export const shop=ref('')
+export const activeAccount=shallowRef<Account>()
 export const ready=ref(false)
 export const signedIn=ref(false)
 export const setup=ref(false)
@@ -96,6 +98,7 @@ export function stop(){
   stream?.close()
   window.clearInterval(interval)
   signedIn.value=false
+  activeAccount.value=undefined
   ready.value=true
   modalOrder.value=targetDialog.value=targetSKU.value=auditTarget.value=shop.value=''
   state.value=empty

@@ -40,6 +40,7 @@ function reset(){
 </script>
 <template>
 <div class="stack settings">
+  <div class="hint">本页只管理模拟环境。辅助客服的店铺档案和商品模板独立保存在本机，不随模拟备份导出、恢复或重置。迁移时请停服并保管整个数据目录。</div>
   <div class="heading"><div><h1>系统设置</h1><p>管理本机演练数据，备份或迁移工作台。</p></div><span class="chip muted">{{health}}</span></div>
   <div class="card padded stack compact" v-if="state.frozen">
     <h2 class="row"><ShieldCheck/>恢复后核对</h2><p>当前有 {{state.shops.length}} 家店铺、{{state.pools.length}} 个库存池和 {{state.orders.length}} 笔订单。请核对后恢复运行，模型和通知需重新启用。</p>

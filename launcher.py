@@ -9,6 +9,7 @@ import webbrowser
 import uvicorn
 from filelock import FileLock, Timeout
 
+from fish import __version__
 from fish.main import create_app, data_path, web_root
 
 
@@ -26,7 +27,7 @@ def open_ui(url):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="鱼伴 · 本地模拟交易工作台")
+    parser = argparse.ArgumentParser(description="鱼伴 · 本地辅助客服与模拟交易工作台")
     parser.add_argument("--port",type=int,default=8765)
     parser.add_argument("--host",default="127.0.0.1")
     parser.add_argument("--no-browser",action="store_true")
@@ -45,7 +46,7 @@ def main():
             return
         sys.exit("此数据目录已有实例运行，请先停止原程序。")
     try:
-        print(f"鱼伴 · 模拟交易工作台  {url}\n关闭浏览器不影响服务。按 Ctrl+C 停止。",flush=True)
+        print(f"鱼伴 v{__version__} · 本地辅助客服与模拟交易  {url}\n未连接闲鱼。关闭浏览器不影响服务。按 Ctrl+C 停止。",flush=True)
         if not args.no_browser:
             threading.Thread(target=open_ui,args=(url,),daemon=True).start()
         uvicorn.run(create_app(folder),host=args.host,port=args.port,access_log=False,

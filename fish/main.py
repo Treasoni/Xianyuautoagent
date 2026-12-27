@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from filelock import FileLock
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import __version__, archive, chat, db, identity, notify, trade
+from . import __version__, archive, assist, chat, db, identity, notify, safety, trade
 from .db import tx, rows
 
 PUBLIC = {'/api/auth', '/api/login', '/api/setup', '/api/health'}
@@ -38,7 +38,7 @@ def web_root():
 
 def run_tick(func):
     with tx(False) as conn:
-        if db.frozen(conn):
+        if db.frozen(conn) or assist.is_paused():
             return
     func()
 
@@ -76,9 +76,12 @@ def create_app(directory=None, *, workers=True):
             jobs = []
             try:
                 db.start(root,trade.SCHEMA + '\n' + chat.SCHEMA,trade.seed)
+                assist.start(root)
                 with tx() as conn:
                     conn.execute("UPDATE outbox SET status='unknown' WHERE status='running'")
-                    if not db.frozen(conn):
+                    if assist.is_paused():
+                        safety.cancel_pending(conn)
+                    elif not db.frozen(conn):
                         trade.recover(conn)
                         chat.recover(conn)
                 if workers:
@@ -103,6 +106,8 @@ def create_app(directory=None, *, workers=True):
 
     @app.exception_handler(RequestValidationError)
     async def validation(request,exc):
+        if request.url.path.startswith('/api/assist/'):
+            return err('请检查填写的内容、金额和数量，不要输入账号凭据或个人信息',422)
         e = exc.errors()[0]
         key = db.scrub('.'.join(map(str,e['loc'][1:])))
         return err(f"请检查参数 {key}（{e['type']}）",422)
@@ -130,7 +135,10 @@ def create_app(directory=None, *, workers=True):
                     return err('文件或请求过大',413)
                 if 'transfer-encoding' in request.headers and path!='/api/restore':
                     return err('请使用已知长度的请求',411)
-                if path not in PUBLIC | EXCLUSIVE | {'/api/logout'}:
+                if path not in PUBLIC | {'/api/logout','/api/assist/pause'}:
+                    if not path.startswith('/api/assist/') and assist.is_paused():
+                        return err('已紧急暂停，请核对后再恢复本地处理',409)
+                if path not in PUBLIC | EXCLUSIVE | {'/api/logout','/api/assist/pause'}:
                     with tx(False) as conn:
                         if db.frozen(conn):
                             return err('恢复后已冻结，请先核对数据并解除冻结',409)
@@ -157,12 +165,12 @@ def create_app(directory=None, *, workers=True):
             response.headers['Cache-Control']='no-store'
         return response
 
-    for module in (identity,trade,chat,notify,archive):
+    for module in (identity,trade,chat,notify,archive,assist):
         app.include_router(module.router,prefix='/api')
 
     @app.get('/api/health')
     def health():
-        return {'status':'ok','simulation':True,'version':__version__}
+        return {'status':'ok','simulation':True,'version':__version__,'live_enabled':False}
 
     @app.get('/api/state')
     def snapshot():
@@ -171,7 +179,8 @@ def create_app(directory=None, *, workers=True):
                     "notices":rows(conn,"SELECT * FROM notices ORDER BY resolved,updated_at DESC LIMIT 500"),
                     "channels":rows(conn,"SELECT * FROM channels ORDER BY rowid DESC"),
                     "audit":rows(conn,"SELECT * FROM audit_events ORDER BY rowid DESC LIMIT 200"),
-                    "frozen":db.frozen(conn),"simulation":True,"serial":db.serial}
+                    "frozen":db.frozen(conn),"paused":assist.is_paused(),
+                    "simulation":True,"live_enabled":False,"serial":db.serial}
 
     @app.get('/api/stream')
     async def stream(request:Request):

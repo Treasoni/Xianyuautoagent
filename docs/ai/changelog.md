@@ -2,7 +2,9 @@
 
 ## [0.5.0](https://github.com/Treasoni/Xianyuautoagent/releases/tag/v0.5.0)
 
-2026-12-27　T-15、T-16 · [自动值守与接入说明](../duty.md)
+2026-12-27　T-15、T-16 · [构建与发布记录](https://github.com/Treasoni/Xianyuautoagent/actions/runs/52087659856)
+
+[Windows 64 位便携包](https://github.com/Treasoni/Xianyuautoagent/releases/download/v0.5.0/Yuban-Windows-x64.zip) · [SHA-256 校验文件](https://github.com/Treasoni/Xianyuautoagent/releases/download/v0.5.0/SHA256SUMS.txt) · [自动值守与接入说明](../duty.md)
 
 - 在辅助客服中可按规格保存关键词、静默规则、兜底回复及每轮让价，连续试聊可核对含运费报价。可选本机模型匹配已有话术。
 - 新增独立的同机消息与交付协议，支持人工接管、回执确认、固定内容和逐份卡密分配。紧急暂停关闭开关，已分配卡密不会因回执失败再次入库。

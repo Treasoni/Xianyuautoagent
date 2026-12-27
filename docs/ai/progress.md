@@ -30,6 +30,8 @@ T-14 完成 release P3。[v0.4.0](https://github.com/Treasoni/Xianyuautoagent/re
 
 T-15 完成 development P5。独立实现[自动值守](../duty.md)，支持本地试聊及可选的同机消息、交付接入。只要消息回执不确定，就停止继续报价。相同订单在重启后不得重发。Windows v0.5.0 候选包保存在本地，未提交或发布。
 
+T-16 完成 release P3。[v0.5.0](https://github.com/Treasoni/Xianyuautoagent/releases/tag/v0.5.0) 对应 main 上的提交 `79c66cb`。[Windows Release](https://github.com/Treasoni/Xianyuautoagent/actions/runs/52087659856) 首次在桌面连续导航时超时，跳过发布。在同一提交重跑全部检查后通过，已发布并复验 ZIP 和校验文件。
+
 ## 正在进行
 
 参见[任务表](tasks.md)。交接时关联任务编号与实际改动。
@@ -82,11 +84,19 @@ T-15 执行 `python .ai/agent.py verify --run development T-15`，后端 349 项
 
 T-15 执行 `pwsh -File scripts/package.ps1 -SkipWebBuild -Versioned`、`python build/t15_upgrade.py`（本机临时脚本）和 `python scripts/browser-test.py --zip dist/v0.5.0/Yuban-Windows-x64.zip`，验证从 0.4.0 升级保留档案、规格、登录口令与暂停状态，默认不启用接入，解压版完整回归通过。核对 150 个 ZIP 条目和 1,559 个内嵌模块目录项，路径命中为与上一版相同的第三方依赖。保留既有 Starlette 弃用和打包可选依赖警告。未操作真实订单。
 
+T-16 对 35 个待发布文本文件运行 `git diff --cached --check` 和 `detect-secrets scan --no-verify --all-files`，复核测试用示例邮箱与合成数据，检查提交身份、忽略规则和本地 ZIP。未发现私人文件或真实凭据。运行 `actionlint .github/workflows/windows-release.yml` 和 `python .ai/agent.py verify --run release T-16` 通过。后端 349 项、前端 60 项、生产构建、静态打包检查及浏览器回归通过，保留既有测试客户端弃用警告。
+
+T-16 正式 ZIP 共 26,391,407 字节。用 `Get-FileHash` 核对 SHA-256 为 `19a32c07c38a429b8a7b67a65322995938d36e1eccdda055725255ae7dd3e5b1`，与 GitHub 资产摘要及校验文件一致。核查 154 个 ZIP 条目、1,559 个内嵌模块及随包说明。21 个自有程序模块与本机包一致。前端仅有编译标识、资源名和换行差异。额外 4 个文件为依赖的空安装标记，未见私人数据。
+
+T-16 执行 `python scripts/browser-test.py --zip build/t16-assets/Yuban-Windows-x64.zip`，正式包解压启动、桌面和移动尺寸、接入回执、防重、暂停、备份与恢复均通过。临时脚本 `python build/t16_upgrade.py` 验证从正式 v0.4.0 升级，保留模拟档案、规格、登录与暂停状态，接入默认关闭。另用临时脚本 `python build/t16_navigation.py build/t16-assets/Yuban-Windows-x64.zip` 验证 288 次键盘与鼠标导航。未操作真实闲鱼账号或订单。
+
 ## 当前问题
 
 容器实测、第二台 Windows 机器、真实外部服务和 24 小时连续运行未验证。详见[已知问题](issues.md)。
 
 ## 下一步
+
+T-16 维护者跟踪首次导航超时。若遇到启动、数据迁移或重复分配异常，应停止新版及接入程序，单独保留新版数据，在独立目录使用 v0.4.0 和升级前的完整私人备份恢复。重新启用交付前，逐笔核对升级后订单、回执和已分配库存。
 
 T-15 在取得实际渠道与类目许可后，按接入协议逐一验证商品和买家绑定、原渠道收发、权威订单复查、送达回执和撤权。接入程序须有独立的交易核对与幂等保障。没有接入许可时仅试聊或人工回复。
 

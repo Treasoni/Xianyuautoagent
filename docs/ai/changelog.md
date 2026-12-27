@@ -2,7 +2,7 @@
 
 ## [0.4.0](https://github.com/Treasoni/Xianyuautoagent/releases/tag/v0.4.0)
 
-2026-12-27　T-13、T-14 · 个人卖家助手与加密备份
+2026-12-27　T-13、T-14 · 个人卖家助手与加密备份 · [构建与发布记录](https://github.com/Treasoni/Xianyuautoagent/actions/runs/52081609438)
 
 [Windows 64 位便携包](https://github.com/Treasoni/Xianyuautoagent/releases/download/v0.4.0/Yuban-Windows-x64.zip) · [SHA-256 校验文件](https://github.com/Treasoni/Xianyuautoagent/releases/download/v0.4.0/SHA256SUMS.txt) · [个人卖家上手](../personal-seller.md)
 

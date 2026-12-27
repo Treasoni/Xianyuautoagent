@@ -24,7 +24,9 @@ T-11 完成 development P5 交接。v0.3.0 本地候选包新增按规格手工�
 
 T-12 已核查 T-11 的代码、文档及 Windows 便携包。main 同步范围为 30 个项目文本文件，使用 GitHub 隐私邮箱。便携包仅留本机，未创建版本标签或 Release。
 
-T-13 完成 development P5 交接。[个人卖家助手](../personal-seller.md)支持本人打开消息页、选择脱敏文字、按已发报价继续拟稿和手动接管。新增[规格关联与议价核对](../reconcile.md)、可选的单店识别与核验、[加密备份与恢复](../vault.md)。v0.4.0 为本地候选包。未操作真实店铺，未提交、推送或发布。
+T-13 完成 development P5 交接。[个人卖家助手](../personal-seller.md)支持本人打开消息页、选择脱敏文字、按已发报价继续拟稿和手动接管。新增[规格关联与议价核对](../reconcile.md)、可选的单店识别与核验、[加密备份与恢复](../vault.md)。真实店铺联调待授权。
+
+T-14 完成 release P3。[v0.4.0](https://github.com/Treasoni/Xianyuautoagent/releases/tag/v0.4.0) 对应 main 上的提交 `8197e36`。[Windows Release](https://github.com/Treasoni/Xianyuautoagent/actions/runs/52081609438) 已构建、测试并发布 Windows x64 便携包和校验文件。发布不授予真实平台操作权限。
 
 ## 正在进行
 
@@ -69,6 +71,10 @@ T-12 沙箱内测试受本机套接字限制，在沙箱外运行 `python .ai/ag
 T-13 执行 `python .ai/agent.py verify --run development T-13`，后端 227 项、前端 47 项、生产构建、打包静态检查、桌面与移动浏览器回归通过。服务商调用使用模拟传输，覆盖未授权阻断、身份变更、授权过期、在途撤销及跨会话隔离。用 `python scripts/soak.py --seconds 180` 模拟双店 360 笔交易、723 次付款回放和 3 次重启，重复交付及积压均为零。
 
 T-13 用 `pwsh -File scripts/package.ps1 -Versioned -SkipWebBuild` 打包。执行 `python scripts/browser-test.py --zip dist/v0.4.0/Yuban-Windows-x64.zip`，解压启动 EXE 后通过浏览器回归，包含模拟向导、错误口令和暂停副本恢复。临时脚本 `python build/t13_upgrade.py` 验证从 0.3.0 升级保留登录、店铺、规格和暂停状态。核查 ZIP 摘要、149 个条目、143 个解压文件和 1,555 个内嵌模块，未发现真实凭据或私人资料。保留既有测试客户端弃用警告，打包报告可选时区及数据库驱动缺失，本机 SQLite 验收通过。
+
+T-14 审核 48 个暂存文本和本地 Windows 包。执行 `detect-secrets scan --no-verify --all-files`、`git diff --cached --check`、`actionlint .github/workflows/windows-release.yml` 及 `python .ai/agent.py verify --run release T-14`。扫描命中为模拟登录测试，未发现真实凭据或私人文件。打包检查已覆盖 .yuban 等文件，16 个拒绝用例通过。后端 227 项、前端 47 项、构建、打包静态检查与浏览器回归均通过。
+
+T-14 从正式发布页下载的 ZIP 为 26,344,188 字节。SHA-256 与 GitHub 摘要及随包校验文件一致。核查 153 个条目和 1,555 个内嵌模块，未见用户数据。执行 `python scripts/browser-test.py --zip build/t14-assets/Yuban-Windows-x64.zip` 验证桌面、移动尺寸和管理流程，通过临时脚本 `python build/t14_upgrade.py` 验证从公开版 v0.2.0 直接升级。若启动或数据异常，维护者应停止新版，在独立目录用上一稳定版和升级前完整数据副本恢复，另存新版数据供核对。
 
 ## 当前问题
 

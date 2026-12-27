@@ -79,8 +79,12 @@ def run(page):
     ui('sim-input').fill('你好')
     ui('sim-send').click()
     btn('接管').click()
+    expect(btn('恢复自动')).to_be_enabled()
     btn('查看卖家会话').click()
-    ui('sim-input').fill('人工回复范例')
+    # The two views reuse the same textarea but bind it to different drafts.
+    expect(page.get_by_role('heading', name='会话中心', exact=True)).to_be_visible()
+    page.get_by_placeholder('以人工客服身份回复…', exact=True).fill('人工回复范例')
+    expect(ui('sim-send')).to_be_enabled()
     ui('sim-send').click()
     expect(page.get_by_role('log')).to_contain_text('人工回复范例')
     print('human handoff OK')

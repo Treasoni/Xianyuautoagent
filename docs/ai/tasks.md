@@ -11,6 +11,7 @@
 | T-05 | 手册及截图隐私检查与 main 同步 | Codex | 已完成 | 图文手册、离线网页、PDF、截图及相关说明 |
 | T-06 | Windows 便携包与 GitHub Releases 自动化 | Codex | 已完成 | GitHub Actions、打包验证、下载和发版说明 |
 | T-07 | 发布首个 v0.1.0 模拟版 | Codex | 进行中 | 审查、推送 main 和版本标签、核验 GitHub Release |
+| T-08 | 修复云端卖家回复测试的时序问题 | Codex | 已完成 | 浏览器测试中的人工接管与角色切换等待 |
 
 ## 交接约定
 

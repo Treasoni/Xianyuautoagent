@@ -11,7 +11,7 @@ import unicodedata
 from fastapi import APIRouter, Request
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from . import advice, db
+from . import advice, db, duty_stock
 
 router = APIRouter(prefix="/assist")
 
@@ -311,7 +311,10 @@ def save_product(data: Product):
     with _tx(write=True) as conn:
         fields = data.model_dump()
         if data.id:
-            _get_product(conn, data.account_id, data.id, data.version)
+            before = _get_product(conn, data.account_id, data.id, data.version)
+            if (any(before[key] != fields[key] for key in ("name", "variant", "delivery"))
+                    and duty_stock.has_data(conn, data.id)):
+                db.problem("已有值守交付资料，不能更换商品、规格或发货类型。请另建规格。", 409)
             conn.execute("""UPDATE products SET delivery=:delivery,name=:name,variant=:variant,
                             price=:price,floor=:floor,shipping=:shipping,stock=:stock,faq=:faq,
                             version=version+1 WHERE account_id=:account_id AND id=:id""", fields)

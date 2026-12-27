@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from filelock import FileLock
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import __version__, archive, assist, chat, db, identity, notify, readonly, safety, trade, vault
+from . import __version__, archive, assist, chat, db, duty, identity, notify, readonly, safety, trade, vault
 from .db import tx, rows
 
 PUBLIC = {'/api/auth', '/api/login', '/api/setup', '/api/health'}
@@ -73,12 +73,15 @@ def create_app(directory=None, *, workers=True, personal_app=None):
             app.state.failures = deque()
             app.state.active = 0
             app.state.maintenance = False
+            app.state.readable = asyncio.Event()
+            app.state.readable.set()
             app.state.stopping = asyncio.Event()
             jobs = []
             try:
                 db.start(root,trade.SCHEMA + '\n' + chat.SCHEMA,trade.seed)
                 assist.start(root)
                 readonly.init(root)
+                duty.init(root)
                 with tx() as conn:
                     conn.execute("UPDATE outbox SET status='unknown' WHERE status='running'")
                     if assist.is_paused():
@@ -110,6 +113,8 @@ def create_app(directory=None, *, workers=True, personal_app=None):
     async def validation(request,exc):
         if request.url.path.startswith('/api/readonly/'):
             return err('请检查单号、规格、金额和数量。只填核对所需字段。',422)
+        if request.url.path.startswith(('/api/duty/', '/api/bridge/')):
+            return err('请检查值守规则、规格、金额、时间和事件字段。',422)
         if request.url.path.startswith('/api/assist/'):
             return err('请检查填写的内容、金额和数量，不要输入账号凭据或个人信息',422)
         e = exc.errors()[0]
@@ -126,7 +131,10 @@ def create_app(directory=None, *, workers=True, personal_app=None):
         state = request.app.state
         # Use canonical paths even if the caller appends a trailing slash.
         if path.startswith('/api/'):
-            if path not in PUBLIC and not identity.authenticated(request):
+            if path.startswith('/api/bridge/'):
+                if not duty.authenticate(request):
+                    return err('接入程序未通过验证',401)
+            elif path not in PUBLIC and not identity.authenticated(request):
                 return err('请登录后操作',401)
             if request.method not in ('GET','HEAD'):
                 if request.headers.get("x-requested-with") != 'fish':
@@ -149,10 +157,20 @@ def create_app(directory=None, *, workers=True, personal_app=None):
                             return err('恢复后已冻结，请先核对数据并解除冻结',409)
         exclusive = path in EXCLUSIVE
         counted = path.startswith('/api/') and path not in {'/api/stream','/api/health','/api/auth'}
+        # A refresh triggered by SSE can land while restore still holds the
+        # database. Wait for the swap to finish, never read an intermediate state.
+        if state.maintenance and path == '/api/state' and request.method == 'GET':
+            try:
+                await asyncio.wait_for(state.readable.wait(), timeout=5)
+            except TimeoutError:
+                return err('数据维护尚未完成，请稍后刷新',409)
+            if not identity.authenticated(request):
+                return err('请重新登录',401)
         if state.maintenance or (exclusive and state.active):
             return err('后台正在处理任务，请稍后重试',409)
         if exclusive:
             state.maintenance=True
+            state.readable.clear()
         if counted:
             state.active+=1
         try:
@@ -162,6 +180,7 @@ def create_app(directory=None, *, workers=True, personal_app=None):
                 state.active-=1
             if exclusive:
                 state.maintenance=False
+                state.readable.set()
         response.headers['X-Content-Type-Options']='nosniff'
         response.headers['Referrer-Policy']='no-referrer'
         response.headers['X-Frame-Options']='DENY'
@@ -170,7 +189,7 @@ def create_app(directory=None, *, workers=True, personal_app=None):
             response.headers['Cache-Control']='no-store'
         return response
 
-    for module in (identity,trade,chat,notify,archive,assist,readonly,vault):
+    for module in (identity,trade,chat,notify,archive,assist,readonly,vault,duty):
         app.include_router(module.router,prefix='/api')
 
     @app.get('/api/health')

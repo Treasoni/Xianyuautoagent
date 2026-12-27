@@ -13,6 +13,7 @@ import zipfile
 from contextlib import contextmanager
 from pathlib import Path
 
+import httpx
 from playwright.sync_api import expect, sync_playwright
 from extra_flows import run as check_management
 
@@ -26,7 +27,7 @@ def check_package(archive):
     docs = {'Yuban/README.md': ROOT/'README.md',
             'Yuban/QuickStart.txt': ROOT/'docs/assist-guide.md',
             **{'Yuban/docs/'+f: ROOT/'docs'/f for f in (
-                'assist-guide.md','personal-seller.md','reconcile.md','vault.md')}}
+                'assist-guide.md','personal-seller.md','reconcile.md','vault.md','duty.md')}}
     required = set(docs) | {'Yuban/Yuban.exe', 'Yuban/_internal/web/dist/index.html'}
     seen = set()
     for item in archive.infolist():
@@ -58,8 +59,9 @@ def check_package(archive):
 
 
 @contextmanager
-def serve(program, directory, port):
+def serve(program, directory, port, *, bridge_env=None):
     env = {k:v for k,v in os.environ.items() if not k.startswith('FISH_')}
+    env.update(bridge_env or {})
     env.update(FISH_DATA=str(directory),PYTHONUTF8='1')
     command = program + ['--port',str(port),'--no-browser']
     options = dict(cwd=directory.parent,env=env,creationflags=SILENT,stdin=subprocess.DEVNULL)
@@ -85,6 +87,65 @@ def serve(program, directory, port):
         if proc.poll() is None:
             proc.terminate()
         proc.wait(timeout=15)
+
+
+def check_duty_http(program, tmp):
+    """Loopback only. Provision a disposable seller, restart and exercise both roles."""
+    with socket.socket() as s:
+        s.bind(('127.0.0.1', 0))
+        port = s.getsockname()[1]
+    folder = tmp / "adapter"
+    headers = {"X-Requested-With": "fish"}
+    password = {"password": secrets.token_urlsafe(20)}
+
+    def post(client, path, data):
+        result = client.post("/api/" + path, json=data)
+        result.raise_for_status()
+        return result.json()
+
+    with serve(program, folder, port) as url, httpx.Client(base_url=url, headers=headers, trust_env=False) as owner:
+        post(owner, "setup", password)
+        account = post(owner, "assist/accounts", dict(name="联调档案", channel="local"))
+        key = account["id"]
+        product = post(owner, "assist/products", dict(account_id=key, name="练习册", variant="月卡",
+                       delivery="card", price=2900, floor=2600, shipping=0, stock=1))
+        config = owner.get("/api/duty/" + key).json()
+        assert not config["ready"] and not config["delivery_ready"]
+    roles = {config[k]:secrets.token_urlsafe(32) for k in ("env", "delivery_env")}
+    base = f"bridge/{key}/"
+
+    def adapter(role):
+        auth = headers | {"Authorization":"Bearer " + roles[config[role]]}
+        return httpx.Client(base_url=url, headers=auth, trust_env=False)
+
+    with serve(program, folder, port, bridge_env=roles) as url:
+        with httpx.Client(base_url=url, headers=headers, trust_env=False) as owner:
+            post(owner, "login", password)
+            post(owner, "duty/rules", dict(account_id=key, account_version=1, version=1,
+                 product_id=product["id"], revision=0, enabled=True, auto_delivery=True,
+                 sku="month", policy={"steps":[100,100]}, codes=["LOCAL-DEMO-ONLY"]))
+        with adapter("env") as chat, adapter("delivery_env") as pay:
+            row, = post(chat, base+"catalog", {})
+            assert post(pay, base+"catalog", {}) == [row]
+            event = dict(**row, thread="sample", qty=1)
+            for index, price in enumerate((2800,2700)):
+                answer = post(chat, base+"messages", dict(**event, event_id=f"m{index}",
+                              sent_at=int(time.time()), text="再便宜点"))
+                assert answer["action"] == "reply" and answer["total"] == price
+                post(chat, base+"reply-ack", dict(id=answer["id"], ok=True))
+            now = int(time.time())
+            order = dict(**event, order_ref="order-1", checked_at=now, paid_at=now,
+                         status="awaiting_dispatch", paid=2700, shipping=0, refund="none",
+                         refunded=0, single_sku=True)
+            assert chat.post("/api/"+base+"orders", json=order).status_code == 401
+            delivery = post(pay, base+"orders", order)
+            assert delivery["contents"] == ["LOCAL-DEMO-ONLY"]
+    with serve(program, folder, port, bridge_env=roles) as url, adapter("delivery_env") as pay:
+        again = post(pay, base+"orders", order | {"checked_at":int(time.time())})
+        assert again["action"] == "duplicate" and "contents" not in again and again["id"] == delivery["id"]
+        result = post(pay, base+"delivery-ack", dict(id=again["id"], ok=True))
+        assert result["status"] == "sent"
+    print("local HTTP adapters, negotiation, payment, restart, deduplication and receipts passed")
 
 
 def check_readonly_form(page, press, fit, confirm):
@@ -238,6 +299,34 @@ def check_assistant(page, tag, press, fit, tmp):
     expect(ui('assist-price')).to_have_value('99')
     fit()
     press(ui('assist-save'))
+    expect(ui('assist-rehearse')).to_be_enabled()
+    press(ui('duty-open'))
+    expect(ui('duty-enabled')).to_be_disabled()
+    expect(ui('duty-auto-delivery')).to_be_disabled()
+    ui('duty-word-0').fill('材质')
+    ui('duty-reply-0').fill('面料是棉布。')
+    ui('duty-welcome').fill('您好，想了解哪一款？')
+    ui('duty-steps').fill('3,5,2')
+    press(ui('duty-save'))
+    expect(page.locator('.success-toast').last).to_contain_text('已保存值守规则')
+    expect(ui('duty-steps')).to_have_value('3, 5, 2')
+    def trial(question, answer):
+        ui('duty-input').fill(question)
+        press(ui('duty-send'))
+        expect(ui('duty-result')).to_contain_text(answer)
+    trial('什么材质？','面料是棉布。')
+    trial('可以优惠吗？','102.00')
+    trial('再便宜点','97.00')
+    trial('再便宜点','96.00')
+    expect(ui('duty-summary')).to_contain_text('3 轮')
+    fit()
+    capture('duty')
+    trial('我已经付款了','转人工')
+    expect(ui('duty-send')).to_be_disabled()
+    press(ui('duty-reset'))
+    trial('你好','想了解哪一款')
+    trial('你好','静默')
+    press(ui('duty-back'))
     press(ui('assist-rehearse'))
     expect(ui('assist-rehearsal')).to_contain_text('105')
     expect(ui('personal-inbox')).to_have_attribute('href','https://www.goofish.com/im')
@@ -493,6 +582,7 @@ def main():
             program = [str(tmp/'Yuban'/'Yuban.exe')]
         if cli.exe:
             program = [str(cli.exe.resolve())]
+        check_duty_http(program, tmp)
         locations = [Path(os.environ.get('PROGRAMFILES',''))/'Google/Chrome/Application/chrome.exe',
                      Path(os.environ.get('PROGRAMFILES(X86)',''))/'Microsoft/Edge/Application/msedge.exe']
         executable = os.getenv('CHROME_BIN') or next((str(f) for f in locations if f.is_file()),None)

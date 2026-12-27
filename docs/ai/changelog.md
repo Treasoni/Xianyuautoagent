@@ -1,5 +1,13 @@
 # 重要变更
 
+## [0.5.0](https://github.com/Treasoni/Xianyuautoagent/releases/tag/v0.5.0)
+
+2026-12-27　T-15、T-16 · [自动值守与接入说明](../duty.md)
+
+- 在辅助客服中可按规格保存关键词、静默规则、兜底回复及每轮让价，连续试聊可核对含运费报价。可选本机模型匹配已有话术。
+- 新增独立的同机消息与交付协议，支持人工接管、回执确认、固定内容和逐份卡密分配。紧急暂停关闭开关，已分配卡密不会因回执失败再次入库。
+- 接入默认关闭。未内置真实闲鱼私聊和订单操作渠道。旧个人助手及模拟交易仍独立使用。
+
 ## [0.4.0](https://github.com/Treasoni/Xianyuautoagent/releases/tag/v0.4.0)
 
 2026-12-27　T-13、T-14 · 个人卖家助手与加密备份 · [构建与发布记录](https://github.com/Treasoni/Xianyuautoagent/actions/runs/52081609438)

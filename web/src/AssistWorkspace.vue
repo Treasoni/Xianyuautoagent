@@ -2,6 +2,7 @@
 import {computed,onBeforeUnmount,onMounted,ref,shallowRef,watch} from 'vue'
 import {ArrowRight,ArrowUpRight,BookOpenCheck,LockKeyhole,MessageSquareText,PauseCircle,PlayCircle,Plus,Store,Trash2} from 'lucide-vue-next'
 import Assistant from './Assistant.vue'
+import DutyPanel from './DutyPanel.vue'
 import ShopWizard from './ShopWizard.vue'
 import ReadonlyPanel from './ReadonlyPanel.vue'
 import type {Account,Channel,Review,Workspace} from './assist'
@@ -17,6 +18,10 @@ const edit=ref<Account>(), {busy,run}=useTask()
 const stale=computed(()=>edit.value?.version!==account.value?.version)
 const paused=computed(()=>!!(data.value?.paused||state.value.paused||state.value.frozen))
 const products=computed(()=>data.value?.products.filter(p=>p.account_id===account.value?.id)||[])
+const duty=ref(false), visitedDuty=ref(false)
+watch([()=>account.value?.id,()=>props.access,()=>props.review],()=>{
+  duty.value=visitedDuty.value=false
+})
 let seq=0
 let mounted=true
 function reset(){edit.value=account.value?{...account.value,checks:{...account.value.checks}}:undefined}
@@ -93,7 +98,7 @@ function manage(remove=false){
     const item=account.value
     if(!item)return
     const {id,version,blocked,name}=item
-    if(remove&&!await ask('将删除「'+name+'」的本地核验记录和 '+products.value.length+' 个商品规格，无法恢复。','删除本地档案','删除档案'))return
+    if(remove&&!await ask('将删除「'+name+'」的本地核验记录、'+products.value.length+' 个商品规格及值守规则和未用卡密。无法恢复。保留已分配卡密和订单的防重摘要。','删除本地档案','删除档案'))return
     if(!remove&&blocked&&!await ask('请先确认「'+name+'」的异常已经处理。恢复仅对本地建议和预演生效。','恢复店铺','确认恢复'))return
     await request('/assist/accounts/'+id+(remove?'/remove':'/risk'),remove?{version}:{version,blocked:!blocked})
     await load()
@@ -156,7 +161,15 @@ function manage(remove=false){
         <p v-if="account.expired" class="warning">有效期已过，建议和预演已停用。请重新核实授权材料并更新接入记录。</p>
         <p v-else-if="account.renew_soon" class="warning">当前记录将于 {{account.expires}} 到期，请及时确认续期情况。</p>
         <ReadonlyPanel v-if="review" :key="'review-'+account.id" :account="account" :products="products" :paused="paused"/>
-        <Assistant v-else-if="!access" :key="account.id" :account="account" :products="products" :paused="paused" @refresh="load"/>
+        <template v-else-if="!access">
+          <div class="tabs" role="group" aria-label="辅助客服模式">
+            <button :class="{chosen:!duty}" :aria-pressed="!duty" data-testid="duty-back" @click="duty=false">个人卖家助手</button>
+            <button :class="{chosen:duty}" :aria-pressed="duty" data-testid="duty-open" @click="duty=visitedDuty=true">自动值守</button>
+          </div>
+          <Assistant v-show="!duty" :key="account.id" :account="account" :products="products" :paused="paused" @refresh="load"/>
+          <DutyPanel v-if="visitedDuty" v-show="duty" :key="'duty-'+account.id" :active="duty" :account="account"
+            :products="products" :paused="paused" @edit="duty=false"/>
+        </template>
         <div class="access" v-else-if="edit">
           <form class="stack compact card padded" @submit.prevent="save">
             <div class="heading"><h2>核验记录</h2><span class="chip muted"><LockKeyhole/>平台写入关闭</span></div>

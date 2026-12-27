@@ -27,7 +27,7 @@ const {busy:changing,run:change}=useTask()
 function emergency(){
   change(async()=>{
     const pause=!state.value.paused
-    if(!pause && !await ask('恢复本地建议和模拟操作。已取消的请求不会重放，模型和通知需手动启用，服务商查询需重新核验。','确认已核对在途任务？','恢复本地处理'))return
+    if(!pause && !await ask('恢复本地建议和模拟操作。已取消的请求不会重放，值守规则、模型和通知需手动启用，服务商查询需重新核验。','确认已核对在途任务？','恢复本地处理'))return
     await write('/assist/pause',{paused:pause},pause?'已暂停处理，模型和外发通知已停用':'本地处理已恢复')
   })
 }
@@ -84,7 +84,7 @@ async function reload(){
       <span class="chip amber" v-else><FlaskConical/>模拟环境</span>
       <div class="push row">
         <span class="runtime" v-if="route==='readonly'">逐单核对 · 不改价或发货</span>
-        <span class="runtime" v-else-if="assistant">本地档案 · 不自动发送</span>
+        <span class="runtime" v-else-if="assistant">本地档案 · 未直连闲鱼</span>
         <span class="runtime" v-else>{{state.models.some(m=>m.enabled)?'演练模型已启用':'本地规则'}} · {{state.channels.some(c=>c.enabled)?'通知外发已开启':'通知仅站内'}}</span>
         <span class="link-state" :class="{live:connection==='live'}"><i/>{{connection==='live'?'本机已连接':connection==='loading'?'连接中':'重新连接中'}}</span>
         <label class="picker" v-if="!assistant"><Store/><select aria-label="筛选店铺" v-model="shop"><option value="">全部店铺</option><option v-for="s in state.shops" :key="s.id" :value="s.id">{{s.name}}</option></select><ChevronDown/></label>
@@ -97,7 +97,7 @@ async function reload(){
       </div>
     </header>
     <main tabindex="-1" ref="nav" class="content">
-      <div class="warning" role="status" v-if="state.paused"><PauseCircle/>已紧急暂停。建议、核对、模拟操作和新外发均已停止，已提交的请求可能仍在处理。恢复后需单独启用模型和通知，服务商查询需重新核验。</div>
+      <div class="warning" role="status" v-if="state.paused"><PauseCircle/>已紧急暂停。建议、核对、模拟操作和新外发均已停止，已提交的请求可能仍在处理。恢复后需单独启用值守规则、模型和通知，服务商查询需重新核验。</div>
       <div class="warning" v-if="state.frozen"><ShieldAlert/>已从备份恢复，自动处理暂停。<button @click="go('system')" class="text">前往核对</button></div>
       <div class="warning" v-if="connection==='reconnecting'">连接中断，正在重试。操作前请核对最新状态。</div>
       <AssistWorkspace v-if="assistant" :access="route==='access'" :review="route==='readonly'"/>

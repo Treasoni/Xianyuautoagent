@@ -70,7 +70,7 @@ def main():
         sys.exit("此数据目录已有实例运行，请先停止原程序。")
     try:
         app = personal_credentials(args.host) if args.personal else None
-        print(f"鱼伴 v{__version__} · 辅助客服、只读核对与模拟交易  {url}\n不会自动发信、改价或发货。关闭浏览器不影响服务。按 Ctrl+C 停止。",flush=True)
+        print(f"鱼伴 v{__version__} · 辅助客服、只读核对与模拟交易  {url}\n未直连闲鱼。启用了值守规则的本机接入程序可取得回复与交付内容。关闭浏览器不影响服务。按 Ctrl+C 停止。",flush=True)
         if not args.no_browser:
             threading.Thread(target=open_ui,args=(url,),daemon=True).start()
         uvicorn.run(create_app(folder,personal_app=app),host=args.host,port=args.port,access_log=False,

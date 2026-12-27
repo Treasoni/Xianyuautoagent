@@ -20,7 +20,7 @@ try {
   $folder = Join-Path $output 'Yuban'
   Copy-Item -LiteralPath README.md -Destination $folder
   $docs = New-Item -ItemType Directory -Path (Join-Path $folder 'docs') -Force
-  Copy-Item -LiteralPath docs/assist-guide.md,docs/personal-seller.md,docs/reconcile.md,docs/vault.md -Destination $docs.FullName
+  Copy-Item -LiteralPath docs/assist-guide.md,docs/personal-seller.md,docs/reconcile.md,docs/vault.md,docs/duty.md -Destination $docs.FullName
   Copy-Item -LiteralPath docs/assist-guide.md -Destination (Join-Path $folder 'QuickStart.txt')
   Compress-Archive -LiteralPath $folder -DestinationPath (Join-Path $output 'Yuban-Windows-x64.zip') -Force
 } finally { Pop-Location }

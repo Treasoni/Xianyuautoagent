@@ -28,6 +28,8 @@ T-13 完成 development P5 交接。[个人卖家助手](../personal-seller.md)�
 
 T-14 完成 release P3。[v0.4.0](https://github.com/Treasoni/Xianyuautoagent/releases/tag/v0.4.0) 对应 main 上的提交 `8197e36`。[Windows Release](https://github.com/Treasoni/Xianyuautoagent/actions/runs/52081609438) 已构建、测试并发布 Windows x64 便携包和校验文件。发布不授予真实平台操作权限。
 
+T-15 完成 development P5。独立实现[自动值守](../duty.md)，支持本地试聊及可选的同机消息、交付接入。只要消息回执不确定，就停止继续报价。相同订单在重启后不得重发。Windows v0.5.0 候选包保存在本地，未提交或发布。
+
 ## 正在进行
 
 参见[任务表](tasks.md)。交接时关联任务编号与实际改动。
@@ -76,10 +78,16 @@ T-14 审核 48 个暂存文本和本地 Windows 包。执行 `detect-secrets sca
 
 T-14 从正式发布页下载的 ZIP 为 26,344,188 字节。SHA-256 与 GitHub 摘要及随包校验文件一致。核查 153 个条目和 1,555 个内嵌模块，未见用户数据。执行 `python scripts/browser-test.py --zip build/t14-assets/Yuban-Windows-x64.zip` 验证桌面、移动尺寸和管理流程，通过临时脚本 `python build/t14_upgrade.py` 验证从公开版 v0.2.0 直接升级。若启动或数据异常，维护者应停止新版，在独立目录用上一稳定版和升级前完整数据副本恢复，另存新版数据供核对。
 
+T-15 执行 `python .ai/agent.py verify --run development T-15`，后端 349 项、前端 60 项、类型检查、构建、打包静态检查、桌面和移动尺寸浏览器测试均通过。修复了恢复模拟数据时页面刷新可能提前收到 409 的问题。用本机 HTTP 测试端分别验证消息与交付权限、两轮议价、付款、卡密分配、重启后防重和回执核销。本机模型使用测试替身。
+
+T-15 执行 `pwsh -File scripts/package.ps1 -SkipWebBuild -Versioned`、`python build/t15_upgrade.py`（本机临时脚本）和 `python scripts/browser-test.py --zip dist/v0.5.0/Yuban-Windows-x64.zip`，验证从 0.4.0 升级保留档案、规格、登录口令与暂停状态，默认不启用接入，解压版完整回归通过。核对 150 个 ZIP 条目和 1,559 个内嵌模块目录项，路径命中为与上一版相同的第三方依赖。保留既有 Starlette 弃用和打包可选依赖警告。未操作真实订单。
+
 ## 当前问题
 
 容器实测、第二台 Windows 机器、真实外部服务和 24 小时连续运行未验证。详见[已知问题](issues.md)。
 
 ## 下一步
+
+T-15 在取得实际渠道与类目许可后，按接入协议逐一验证商品和买家绑定、原渠道收发、权威订单复查、送达回执和撤权。接入程序须有独立的交易核对与幂等保障。没有接入许可时仅试聊或人工回复。
 
 T-13 先用个人助手验证实际咨询的拟稿与人工核对流程。只有获准店铺与类目具备接口权限后，再以自然订单核对规格标识、实付、运费、优惠、售后、授权续期和撤销。消息和写入能力需独立确认。继续评估新手上手情况、Docker 与持续运行。

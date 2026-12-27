@@ -101,7 +101,7 @@ function save(){
 }
 function remove(p:Product){
   saveTask(async()=>{
-    if(!await ask('将删除本地的「'+p.name+' · '+p.variant+'」及其配置。闲鱼上的商品不会改变。','删除这个规格？','确认删除')||!mounted)return
+    if(!await ask('将删除本地的「'+p.name+' · '+p.variant+'」、值守规则和未用交付资料。无法恢复。闲鱼上的商品不会改变。','删除这个规格？','确认删除')||!mounted)return
     await request('/assist/products/'+p.id+'/remove',{account_id:p.account_id,version:p.version})
     if(!mounted)return
     resetResults()

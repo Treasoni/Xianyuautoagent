@@ -6,6 +6,10 @@
 
 ## 目录与模块
 
+`web/src/DutyPanel.vue` 和 `fish/duty.py` 负责规则、试聊、会话接管及本机 HTTP 接入。管理接口沿用管理员会话，`/api/bridge/` 限回环地址及独立的分角色凭据。规则与会话摘要增量存入 `assist.db`。消息正文不入库。规则和接管状态在可选本机推理前后复核。接入协议见[值守说明](../duty.md)。
+
+`fish/duty_rules.py` 确定回复和报价，`fish/duty_match.py` 只接受本机模型返回的关键词编号。`fish/duty_stock.py` 在单一事务中核对已分配数量、去重和分配。接入程序负责真实送达及回执。模拟库存、手工核对和已授权的只读查询不触发分配。
+
 个人账号操作由卖家主动完成。`PersonalBridge.vue` 接受单条咨询或自选商品链接，`Assistant.vue` 只在页内保留已发摘要。`ShopWizard.vue` 通过 `fish/readonly.py` 完成服务商店铺识别与确认。可选的应用信息由本机终端输入。商品关联写入 `assist.db` 的 `listing_links`，保留旧表版本。`fish/vault.py` 导入导出辅助模板，`web/src/vault.ts` 在浏览器加解密。
 
 `.ai/` 保存规则、技能和工作流，Rulesync 根据 `rulesync.jsonc` 生成各客户端配置。`docs/ai/` 保存可共享的任务和交接信息，`.learnings/` 仅保存在本地。

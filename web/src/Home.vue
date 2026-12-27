@@ -20,14 +20,18 @@ const shops=computed(()=>state.value.shops.filter(s=>!shop.value||s.id===shop.va
   <section class="hero">
     <div><div class="eyebrow">{{today.toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'})}}</div>
     <h1>今天从哪里开始？</h1>
-    <p>选商品，写回复，先在本机试一单。<br>当前未连接闲鱼，不会给买家发消息。</p>
+    <p>选商品，写回复，先在本机试一单。<br>核对订单不会向买家发消息或发货。</p>
     <button class="btn lime" data-testid="start-assist" @click="go('assist')"><MessageSquareText/>仅生成建议<ArrowRight/></button></div>
     <img src="/sea.svg" alt="">
   </section>
   <div class="entry-links">
+    <button class="card start-link" data-testid="start-readonly" @click="go('readonly')">
+      <span class="tile mint"><ClipboardCheck/></span>
+      <span class="fill"><b>只读核对</b><small>对照商品规格、实付金额和售后状态</small></span><ArrowRight/>
+    </button>
     <button class="card start-link" data-testid="start-access" @click="go('access')">
       <span class="tile blue"><BookOpenCheck/></span>
-      <span class="fill"><b>连接真实店铺</b><small>先核验渠道与权限，当前仅记录接入进度</small></span><ArrowRight/>
+      <span class="fill"><b>店铺接入</b><small>核实渠道和权限，管理授权材料记录</small></span><ArrowRight/>
     </button>
     <button class="card start-link" data-testid="start-sim" @click="go('sim')">
       <span class="tile mint"><FlaskConical/></span>
@@ -72,7 +76,7 @@ const shops=computed(()=>state.value.shops.filter(s=>!shop.value||s.id===shop.va
 </div>
 </template>
 <style scoped>
-.entry-links{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.entry-links{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px}
 .start-link{display:flex;align-items:center;gap:15px;padding:19px 21px;text-align:left}
 .start-link:hover{border-color:#88c2b1;background:#fbfffe}
 .start-link b{font-size:16px}.start-link small{margin-top:3px;font-size:13px}

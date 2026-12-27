@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from filelock import FileLock
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import __version__, archive, assist, chat, db, identity, notify, safety, trade
+from . import __version__, archive, assist, chat, db, identity, notify, readonly, safety, trade
 from .db import tx, rows
 
 PUBLIC = {'/api/auth', '/api/login', '/api/setup', '/api/health'}
@@ -69,6 +69,7 @@ def create_app(directory=None, *, workers=True):
         root.mkdir(parents=True,exist_ok=True)
         with FileLock(str(root / 'instance.lock'), timeout=0):
             app.state.sessions = {}
+            app.state.reader = readonly.Reader()
             app.state.failures = deque()
             app.state.active = 0
             app.state.maintenance = False
@@ -106,6 +107,8 @@ def create_app(directory=None, *, workers=True):
 
     @app.exception_handler(RequestValidationError)
     async def validation(request,exc):
+        if request.url.path.startswith('/api/readonly/'):
+            return err('请检查单号、规格、金额和数量。只填核对所需字段。',422)
         if request.url.path.startswith('/api/assist/'):
             return err('请检查填写的内容、金额和数量，不要输入账号凭据或个人信息',422)
         e = exc.errors()[0]
@@ -135,10 +138,11 @@ def create_app(directory=None, *, workers=True):
                     return err('文件或请求过大',413)
                 if 'transfer-encoding' in request.headers and path!='/api/restore':
                     return err('请使用已知长度的请求',411)
-                if path not in PUBLIC | {'/api/logout','/api/assist/pause'}:
+                safe = PUBLIC | {'/api/logout','/api/assist/pause','/api/readonly/disconnect'}
+                if path not in safe:
                     if not path.startswith('/api/assist/') and assist.is_paused():
                         return err('已紧急暂停，请核对后再恢复本地处理',409)
-                if path not in PUBLIC | EXCLUSIVE | {'/api/logout','/api/assist/pause'}:
+                if path not in safe | EXCLUSIVE:
                     with tx(False) as conn:
                         if db.frozen(conn):
                             return err('恢复后已冻结，请先核对数据并解除冻结',409)
@@ -165,7 +169,7 @@ def create_app(directory=None, *, workers=True):
             response.headers['Cache-Control']='no-store'
         return response
 
-    for module in (identity,trade,chat,notify,archive,assist):
+    for module in (identity,trade,chat,notify,archive,assist,readonly):
         app.include_router(module.router,prefix='/api')
 
     @app.get('/api/health')

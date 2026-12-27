@@ -8,7 +8,7 @@ import sqlite3
 from typing import Annotated, Literal
 import unicodedata
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from . import advice, db
@@ -287,9 +287,11 @@ def remove_account(key: Id, data: Change):
 
 
 @router.post("/pause")
-def pause(data: Pause):
+def pause(data: Pause, request: Request):
     from . import safety
     safety.set_pause(data.paused)
+    if data.paused:
+        request.app.state.reader.revoke()
     return {"ok": True}
 
 

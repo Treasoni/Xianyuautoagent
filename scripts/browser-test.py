@@ -85,6 +85,60 @@ def serve(program, directory, port):
         proc.wait(timeout=15)
 
 
+def check_readonly_form(page, press, fit, confirm):
+    """Test the confirmation UI with synthetic data, without configuring a service."""
+    ui = page.get_by_test_id
+    actions = []
+    connected = False
+    identifiers = dict(order_no='42'*10, provider_product='201', provider_item='301',
+                       provider_sku='401')
+
+    def local(route):
+        nonlocal connected
+        request = route.request
+        if request.method=='POST':
+            action = request.url.rsplit('/', 1)[-1]
+            actions.append(action)
+            if action=='lookup':
+                assert connected
+                assert all(request.post_data_json[k]==v for k,v in identifiers.items())
+                route.fulfill(json=dict(source='xgj',matched=False,qty=1,baseline=10500,
+                    expected=10500,paid=10500,refunded=0,payment='待发货',refund='待商家处理',
+                    issues=['存在售后记录'],checked_at=int(time.time())))
+                return
+            assert action in ('connect','disconnect')
+            connected = action=='connect'
+        route.fulfill(json=dict(configured=True,ready=True,connected=connected,reasons=[],
+            expires=int(time.time())+600 if connected else 0,checked_at=int(time.time()) if connected else 0))
+
+    path = '**/api/readonly/*'
+    page.route(path,local)
+    try:
+        press(ui('readonly-refresh'))
+        expect(ui('readonly-status')).to_contain_text('待核验')
+        press(ui('readonly-connect'))
+        confirm('联网核验')
+        expect(ui('readonly-status')).to_contain_text('已核验')
+        for key, value in identifiers.items():
+            ui('readonly-'+key).fill(value)
+        press(ui('readonly-lookup'))
+        confirm('取消')
+        expect(page.locator('.el-message-box')).to_have_count(0)
+        expect(ui('readonly-order_no')).to_have_value(identifiers['order_no'])
+        assert actions==['connect']
+        press(ui('readonly-lookup'))
+        confirm('查询这一单')
+        expect(ui('readonly-result')).to_contain_text('存在售后记录')
+        expect(ui('readonly-order_no')).to_have_value('')
+        fit()
+        press(ui('readonly-disconnect'))
+        expect(ui('readonly-status')).to_contain_text('待核验')
+        expect(ui('readonly-result')).to_have_count(0)
+        assert actions==['connect','lookup','disconnect']
+    finally:
+        page.unroute(path,local)
+
+
 def check_assistant(page, tag, press, fit):
     ui = page.get_by_test_id
     def capture(name):
@@ -113,6 +167,33 @@ def check_assistant(page, tag, press, fit):
     fit()
     capture('assistant')
     first = ui('profile-select').input_value()
+    press(ui('assist-review'))
+    press(ui('readonly-example'))
+    press(ui('readonly-compare'))
+    expect(ui('readonly-result')).to_contain_text('未发现差异')
+    expect(ui('readonly-result')).to_contain_text('105')
+    fit()
+    ui('readonly-paid').fill('104.99')
+    expect(ui('readonly-result')).to_have_count(0)
+    press(ui('readonly-compare'))
+    expect(ui('readonly-result')).to_contain_text('实付与应付不一致')
+    expect(ui('readonly-result')).to_contain_text('0.01')
+    fit()
+    capture('readonly')
+    press(ui('readonly-clear'))
+    expect(ui('readonly-paid')).to_have_value('')
+    press(ui('readonly-authorized'))
+    expect(ui('readonly-status')).to_contain_text('未配置')
+    expect(ui('readonly-connect')).to_be_disabled()
+    expect(ui('readonly-order_no')).to_have_count(0)
+    fit()
+    check_readonly_form(page,press,fit,confirm)
+    press(ui('readonly-manual'))
+    press(ui('assist-switch'))
+    expect(ui('access-save')).to_be_visible()
+    press(ui('assist-switch'))
+    expect(ui('assist-product')).to_be_visible()
+    print(tag,'manual comparison, discrepancy and disabled remote access passed')
     press(ui('profile-add'))
     ui('profile-name').fill('另一家店')
     press(ui('profile-create'))

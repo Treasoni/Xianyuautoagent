@@ -83,6 +83,7 @@ def login(credentials: Login, request: Request, response: Response):
 
 @router.post('/logout')
 def logout(request: Request, response: Response):
+    request.app.state.reader.revoke()
     request.app.state.sessions.pop(request.cookies.get("fish_session",""),None)
     response.delete_cookie("fish_session")
     return {"authenticated":False}

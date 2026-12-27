@@ -23,6 +23,22 @@ Python 模块均使用 from .db import tx, one, rows, uid, now, audit, problem, 
 
 过期、暂停与版本冲突返回 409，商品不属于指定店铺返回 404。GET /api/state 增加 paused、serial 和 live_enabled。GET /api/health 保留 simulation=true 并标注 live_enabled=false。暂停与模拟备份恢复后的冻结分别生效。
 
+## 单店只读核对（v0.3.0）
+
+所有路径以 `/api/readonly` 为前缀。沿用本地管理员会话和写请求头。接口不会写入交易数据、辅助档案、模拟日志或外发队列。既有 `simulation` 和 `live_enabled` 仍表示模拟与真实执行开关。只读状态从独立端点读取，不允许凭借手工核验记录启用渠道。
+
+| 路径 | 契约 |
+| --- | --- |
+| GET /{account_id} | 只取本机 configured、ready、connected、reasons、checked_at、expires。时间为 Unix 秒，无连接为 0。 |
+| POST /connect | account_id、account_version。需要档案渠道 partner、三项材料、范围、代号、有效期和服务端单店配置。向闲管家校验唯一授权店铺、身份和截止时间，连接最长 900 秒。 |
+| POST /disconnect | 同上两个档案字段。只撤销本机连接，允许暂停或冻结时断开。 |
+| POST /compare | 两个档案字段、product_id、version、qty、expected、paid、payment、refund、refunded。商品和版本来自本地，金额为分。payment 取 unknown、unpaid、paid、closed，refund 取 unknown、none、pending、done。无外发。 |
+| POST /lookup | 两个档案字段、本地 product_id 和 version，另需 order_no、provider_product、provider_item、provider_sku 四个数字字符串。每次按单查详情，前后核验店铺。仅 order_no 进入详情请求正文。商品、闲鱼条目和渠道 SKU 必须分别与响应一致。 |
+
+两个核对接口返回 source、matched、qty、baseline、expected、paid、refunded、payment、refund、issues 和 checked_at。matched 只说明金额及状态检查未见差异。任一核对结果均不可作为发货授权。缺少权限、标识冲突、过期或暂停时拒绝查询。服务商返回异常时使用固定错误提示并清除连接。重启、退出登录或紧急暂停后重新核验。
+
+唯一的可选提供方是[闲管家自研 ERP](https://share.apifox.cn/3ac13d69-5a38-4536-ae9b-a54001854ef8/doc-8472075)，按其[接入说明](https://share.apifox.cn/3ac13d69-5a38-4536-ae9b-a54001854ef8/doc-2686716)使用固定 HTTPS 地址、[店铺授权查询](https://share.apifox.cn/3ac13d69-5a38-4536-ae9b-a54001854ef8/api-93586388)与[订单详情](https://share.apifox.cn/3ac13d69-5a38-4536-ae9b-a54001854ef8/api-93586385)。无批量订单、聊天或写入接口。配置和限制见[使用说明](assist-guide.md)。真实店铺、授权续期和撤销仍待联调。
+
 ## 交易服务 fish/trade.py
 
 负责多店、SKU、库存、模拟订单和五类履约。主线程提供以下基础表（字段全部 NOT NULL，仅 id 主键，数值为 INTEGER，其余为 TEXT），交易模块负责其余表与初始化样例 seed(db)，样例店 shop-a、shop-b。交易模块提供 recover(db) 用于启动核对任务。

@@ -2,10 +2,11 @@
 import {computed,onBeforeUnmount,onMounted,ref,shallowRef,watch} from 'vue'
 import {ArrowRight,ArrowUpRight,BookOpenCheck,LockKeyhole,MessageSquareText,PauseCircle,PlayCircle,Plus,Store,Trash2} from 'lucide-vue-next'
 import Assistant from './Assistant.vue'
+import ReadonlyPanel from './ReadonlyPanel.vue'
 import type {Account,Channel,Review,Workspace} from './assist'
 import {activeAccount,ask,error,go,request,state,success,timestamp,useTask} from './store'
 
-const props=defineProps<{access:boolean}>()
+const props=defineProps<{access:boolean;review:boolean}>()
 const channels:Record<Channel,string>={local:'仅在本地使用',official:'闲鱼开放平台',partner:'授权服务商'}
 const labels:Record<Review,string>={pending:'待核实',requested:'已申请',unavailable:'暂不支持',documented:'已取得材料'}
 const data=shallowRef<Workspace>(), failed=ref(false)
@@ -40,7 +41,7 @@ async function load(){
 onMounted(load)
 onBeforeUnmount(()=>{mounted=false})
 watch([()=>state.value.serial,()=>state.value.paused,()=>Math.floor((timestamp.value+8*3600000)/86400000)],load)
-watch(()=>props.access,()=>{
+watch([()=>props.access,()=>props.review],()=>{
   adding.value=false
   route.value=props.access?'official':'local'
   reset()
@@ -68,7 +69,7 @@ function save(){
     if(!mounted)return
     edit.value={...item,checks:{...item.checks}}
     await load()
-    success('已保存本地记录，平台操作仍关闭')
+    success('已保存本地记录，查询授权需另行核验')
   })
 }
 function changeChannel(event:Event){
@@ -104,10 +105,13 @@ function manage(remove=false){
 <template>
   <div class="stack">
     <div class="heading">
-      <h1>{{access?'店铺接入':'辅助客服'}}</h1>
+      <h1>{{review?'只读核对':access?'店铺接入':'辅助客服'}}</h1>
+      <div class="row wrap">
+      <button class="text" v-if="!review" data-testid="assist-review" @click="go('readonly')">只读核对<ArrowRight/></button>
       <button class="text" data-testid="assist-switch" @click="go(access?'assist':'access')">
         <MessageSquareText v-if="access"/><BookOpenCheck v-else/>{{access?'去生成建议':'管理接入'}}<ArrowRight/>
       </button>
+      </div>
     </div>
     <div v-if="failed" class="warning">加载档案失败，操作已暂停。<button class="text" @click="load">重新加载</button></div>
     <p v-else-if="!data">正在读取本地档案…</p>
@@ -117,7 +121,7 @@ function manage(remove=false){
           <span class="tile"><Store/></span>
           <div>
             <h2>{{account?'添加另一家店铺':'先给店铺起个别名'}}</h2>
-            <p>{{access?'按店铺记录申请进度，逐项核实渠道能做什么。':'无需闲鱼账号。建档后选一个商品模板，就能试算报价、生成回复和预演发货。'}}</p>
+            <p>{{review?'先创建本地档案并添加一个商品规格，再对照闲鱼 App 的订单金额和售后状态。':access?'按店铺记录申请进度，逐项核实渠道能做什么。':'无需闲鱼账号。建档后选一个商品模板，就能试算报价、生成回复和预演发货。'}}</p>
           </div>
           <a v-if="access" href="https://open.goofish.com/" target="_blank" rel="noopener noreferrer">查看闲鱼开放平台 <ArrowUpRight/></a>
         </div>
@@ -142,7 +146,7 @@ function manage(remove=false){
             <button class="text" :disabled="busy" @click="add" data-testid="profile-add"><Plus/>新建档案</button>
           </div>
           <div class="row wrap">
-            <span class="chip" :class="account.blocked||account.expired?'red':'muted'">{{account.blocked?'店铺已暂停':account.expired?'记录已到期':'未连接闲鱼'}}</span>
+            <span class="chip" :class="account.blocked||account.expired?'red':'muted'">{{account.blocked?'店铺已暂停':account.expired?'记录已到期':channels[account.channel]}}</span>
             <button class="btn" :disabled="busy" @click="manage()" data-testid="profile-risk">
               <PlayCircle v-if="account.blocked"/><PauseCircle v-else/>{{account.blocked?'恢复店铺':'暂停店铺'}}
             </button>
@@ -150,10 +154,11 @@ function manage(remove=false){
         </section>
         <p v-if="account.expired" class="warning">有效期已过，建议和预演已停用。请重新核实授权材料并更新接入记录。</p>
         <p v-else-if="account.renew_soon" class="warning">当前记录将于 {{account.expires}} 到期，请及时确认续期情况。</p>
-        <Assistant v-if="!access" :key="account.id" :account="account" :products="products" :paused="paused" @refresh="load"/>
+        <ReadonlyPanel v-if="review" :key="'review-'+account.id" :account="account" :products="products" :paused="paused"/>
+        <Assistant v-else-if="!access" :key="account.id" :account="account" :products="products" :paused="paused" @refresh="load"/>
         <div class="access" v-else-if="edit">
           <form class="stack compact card padded" @submit.prevent="save">
-            <div class="heading"><h2>核验记录</h2><span class="chip muted"><LockKeyhole/>平台操作全部关闭</span></div>
+            <div class="heading"><h2>核验记录</h2><span class="chip muted"><LockKeyhole/>平台写入关闭</span></div>
             <div class="fields">
               <label>店铺别名<input v-model.trim="edit.name" required maxlength="40" autocomplete="off"></label>
               <label>计划使用的渠道<select :value="edit.channel" :disabled="busy" data-testid="access-channel" @change="changeChannel"><option v-for="(label,key) in channels" :key="key" :value="key">{{label}}</option></select></label>
@@ -168,7 +173,7 @@ function manage(remove=false){
               </div>
               <small>只填脱敏摘要和自编代号。请勿填写文件路径、链接、密钥或个人信息。</small>
             </details>
-            <p class="hint">以下进度由你手动填写，尚未与平台联调。即使已取得材料，本版本也不会收发消息、改价或发货。</p>
+            <p class="hint">以下为手动记录。保存后需在「只读核对」单独核验服务商授权。鱼伴不会收发消息、改价或发货。</p>
             <div class="checks">
               <label v-for="c in data.capabilities" :key="c.key">
                 <span class="fill"><b>{{c.label}}</b><small>{{c.reason}}</small></span>
@@ -195,7 +200,7 @@ function manage(remove=false){
               <p>我是个人卖家，计划自用多店客服工具。请问我的类目可申请哪些接口？能否自动回复、改价、核对付款和退款、登记发货？请提供授权范围、回执查询、测试环境、费用及有效期说明。</p>
             </details>
             <b>3. 只记录结果</b>
-            <p>密钥和授权文件请另行保管。若遇到异常登录或授权撤回，请暂停店铺。有效期按北京时间计算，到期次日停用建议和预演。</p>
+            <p>密钥和授权文件请另行保管。若遇到异常登录或授权撤回，请暂停店铺。有效期按北京时间计算，到期次日停用建议、预演与查询。</p>
           </section>
         </div>
       </template>

@@ -2,7 +2,9 @@
 
 ## 未发布
 
-## 0.1.0
+## [0.1.0](https://github.com/Treasoni/Xianyuautoagent/releases/tag/v0.1.0)
+
+2026-12-27　T-07 发布 [Windows 64 位便携包](https://github.com/Treasoni/Xianyuautoagent/releases/download/v0.1.0/Yuban-Windows-x64.zip)及[校验文件](https://github.com/Treasoni/Xianyuautoagent/releases/download/v0.1.0/SHA256SUMS.txt)。下载后完整解压，保留 `_internal` 并双击 `Yuban.exe`。
 
 2026-12-27　T-06 通过 GitHub Actions 构建 Windows x64 便携包，验证实际程序后发布到 Releases。README 与使用手册增加下载入口和解压步骤。
 

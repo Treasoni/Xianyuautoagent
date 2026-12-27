@@ -6,6 +6,8 @@
 
 2026-12-27　T-09、T-10 · 本地辅助客服与模拟交易
 
+[Windows 64 位便携包](https://github.com/Treasoni/Xianyuautoagent/releases/download/v0.2.0/Yuban-Windows-x64.zip) · [SHA-256 校验文件](https://github.com/Treasoni/Xianyuautoagent/releases/download/v0.2.0/SHA256SUMS.txt) · [构建与发布记录](https://github.com/Treasoni/Xianyuautoagent/actions/runs/52071528097)
+
 - 首页增加「仅生成建议」「连接真实店铺」入口，保留原有模拟交易。接入页只记录八项权限的核实进度，平台操作全部关闭。
 - 支持按本地店铺和规格生成草稿、核算价格与运费、预演五类交付。付款、售后或风险问题提示人工处理。
 - 增加有效期提醒、单店暂停和全局紧急暂停。模拟备份和重置不会改写辅助档案，迁移时需停服保存整个数据目录。详见[辅助客服入门](../assist-guide.md)。

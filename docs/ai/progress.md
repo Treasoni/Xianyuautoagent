@@ -18,6 +18,8 @@ T-08 修正卖家接管的测试时序，等待正确角色的输入框就绪，
 
 T-09 已完成 development P5 交接，形成 v0.2.0 本地候选版。三入口、独立多店档案、八项核验、五类商品预演、本地报价和暂停保护可在无凭据条件下使用。已提供[入门说明](../assist-guide.md)。发布跟踪见 T-10。
 
+T-10 已完成 release P3。[v0.2.0](https://github.com/Treasoni/Xianyuautoagent/releases/tag/v0.2.0) 对应提交 `74a60fc`。[Windows Release](https://github.com/Treasoni/Xianyuautoagent/actions/runs/52071528097) 成功构建、验证并发布 ZIP 与校验文件。便携包为本地辅助客服和模拟交易版，不含真实闲鱼授权。
+
 ## 正在进行
 
 参见[任务表](tasks.md)。交接时关联任务编号与实际改动。
@@ -45,6 +47,10 @@ T-08 再次运行 `python scripts/browser-test.py --zip dist/Yuban-Windows-x64.z
 T-09 执行 `python .ai/agent.py verify --run development T-09`，后端 127 项、前端 23 项、生产构建、打包静态检查和浏览器回归全部通过。后端有既有测试客户端弃用警告。执行 `pwsh -File scripts/package.ps1 -Versioned -SkipWebBuild` 和 `python scripts/browser-test.py --zip dist/v0.2.0/Yuban-Windows-x64.zip`，实际解压 EXE 后通过桌面、移动和管理流程。验证跨档案隔离、底价和运费计算、付款声明转人工、暂停恢复、模拟回调重放等。
 
 T-09 使用临时测试脚本 `python build/t09_upgrade.py` 在独立目录运行新旧两版便携包。原管理员登录、已付款订单、旧回调重放、旧 JSON 恢复及辅助档案隔离均通过。检查 ZIP 文件清单、标准证书与运行库，未发现用户数据库、个人目录或私有配置。旧程序及其原有数据未用于测试。执行 `git diff --check` 未见空白错误。
+
+T-10 已核对 41 个发布文件及提交身份，执行 `detect-secrets scan --no-verify --all-files`、`git diff --cached --check`、`actionlint .github/workflows/windows-release.yml` 和 `python .ai/agent.py verify --run release T-10`。扫描命中单元测试样例和密码输入框，人工复核未发现真实凭据。后端 127 项、前端 23 项、构建、打包检查及浏览器回归均通过。新增的 ZIP 检查会在发布前核对异常路径、常见私人文件和随包文档。
+
+T-10 下载公开发布的 ZIP，大小 26,279,901 字节。SHA-256 与 GitHub 摘要和随包校验文件一致。复核 150 个压缩包条目及 1,552 个内嵌 Python 模块，未发现私人配置、数据库或真实密钥。执行 `python scripts/browser-test.py --zip build/t10-assets/Yuban-Windows-x64.zip`，桌面、移动尺寸和管理流程通过。出现升级异常时应停止新程序，由维护者使用 v0.1.0 和升级前完整数据副本恢复，保留新版档案另行核对。
 
 ## 当前问题
 

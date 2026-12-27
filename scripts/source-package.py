@@ -15,6 +15,7 @@ ENTRY = (
     'fish/chat_models.py fish/archive.py fish/identity.py fish/main.py fish/trade.py '
     'scripts/package.ps1 scripts/docker-smoke.py scripts/soak.py scripts/build-check.py '
     'scripts/browser-test.py scripts/extra_flows.py '
+    'scripts/release_version.py tests/test_release_version.py '
     'tests/conftest.py tests/test_trade.py tests/test_chat.py tests/test_system.py '
     'web/package.json web/package-lock.json web/tsconfig.json web/index.html web/vite.config.ts '
     'web/public/fish.svg web/public/sea.svg web/src/style.css web/src/main.ts '

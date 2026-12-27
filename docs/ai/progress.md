@@ -10,7 +10,11 @@ T-03 已按授权核查首版提交范围。main 分支同步范围为业务代�
 
 T-04 已增加[图文使用手册](../user-guide.md)与 15 张模拟环境截图，并在 README 放置入口。仓库同时提供[离线网页版](../Yuban-Guide.html)和 [PDF 打印版](../../output/pdf/Yuban-Guide.pdf)。
 
+T-06 新增 Windows Release 工作流、版本校验及回归测试。README 和三种格式的手册均说明如何下载 ZIP、完整解压并启动程序。
+
 ## 正在进行
+
+T-07 首次发布 v0.1.0，目标为 GitHub Releases。仅推送经检查的 main 提交和对应标签。没有旧版可回退，若验证失败，暂停分发并保留数据备份，修正后再发布新版本。
 
 参见[任务表](tasks.md)。交接时关联任务编号与实际改动。
 
@@ -27,6 +31,8 @@ T-03 提交前重跑 `py -3 .ai/agent.py verify`，五项通过。核对 63 个�
 T-04 用已打包的 Windows 程序、独立临时数据库与 Playwright 核实第 01–07 节的主要流程，以及库存不足、补货、模拟回执超时和外发预览。自建季卡连续四次议价实测为 29、28、27、27 元。离线手册在 320、390、1340 像素宽度下无整页横向溢出，目录、图片放大和阅读进度有效。使用 pdftoppm 和 pypdf 检查 21 页 PDF、中文文字和 41 个内部链接。真实外发和 Docker 仍未实测。
 
 T-05 逐张检查了 15 张截图及其元数据，核对手册正文、离线网页与 PDF 中的演练数据。清除 PDF 生成环境和时间信息后，用 pdftoppm 逐页比对 21 页渲染结果，并用 pypdf 核对正文和链接。提交前对暂存内容做离线敏感信息扫描，运行 `git diff --cached --check` 和 `python .ai/agent.py check --offline`。
+
+T-06 已运行 `python .ai/agent.py verify --run development T-06`，后端 61 项、前端 16 项、生产构建、打包静态检查、浏览器流程均通过。`actionlint .github/workflows/windows-release.yml` 通过。用模拟 GitHub 响应验证标签发布、手动新建或复用标签、标签冲突和移动共五种情形。运行 `pwsh -File scripts/package.ps1` 和 `python scripts/browser-test.py --zip dist/Yuban-Windows-x64.zip`，实际解压启动并完成桌面、移动和管理流程。手动触发的云端路径未实测。
 
 ## 当前问题
 

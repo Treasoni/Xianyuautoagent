@@ -15,9 +15,9 @@
 
 ## 01 启动程序并设置密码
 
-在这台电脑上，打开项目文件夹，依次进入 **dist → Yuban**。看见 `Yuban.exe` 和 `_internal` 文件夹，就可以开始。已解压的便携版无需安装 Python、Node.js 或 Docker。只有 GitHub 源码时，请先按仓库 README 的「源码与测试」一节构建和启动。
+打开 [GitHub Releases](https://github.com/Treasoni/Xianyuautoagent/releases/latest)，在 **Assets** 下下载 `Yuban-Windows-x64.zip`。便携版无需安装 Python、Node.js 或 Docker。**Code → Download ZIP** 和 **Source code** 提供的是源码，里面没有 `Yuban.exe`。
 
-1. 如果只有 `Yuban-Windows-x64.zip`，右键选「全部解压」，再进入解压出来的 `Yuban` 文件夹。保留文件夹内的全部文件。
+1. 右键单击下载的压缩包，选「全部解压」。打开解压后的 `Yuban` 文件夹，保留 `Yuban.exe` 旁的 `_internal` 文件夹和其他文件。
 2. 双击 **Yuban.exe**，保留弹出的启动窗口。浏览器会打开工作台。如果没有自动打开，手动访问 [http://127.0.0.1:8765](http://127.0.0.1:8765)。
 3. 在「设置管理员密码」中输入至少 10 个字符的专用密码，再输入一次，点击「创建并进入工作台」。请妥善保存，当前版本没有自助找回功能。
 

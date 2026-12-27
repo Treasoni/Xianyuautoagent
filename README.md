@@ -2,13 +2,17 @@
 
 个人自用的多店客服与订单演练系统，版本 0.1.0。自带两家模拟店、7 个规格和演练库存，默认使用本地规则。**本版不登录闲鱼，也不收款、给真实买家发消息、下供应商订单或寄件。** 模型和外发通知是可选的真实网络连接。没有账号或密钥也能走完交易。
 
+**[下载 Windows 64 位便携包](https://github.com/Treasoni/Xianyuautoagent/releases/latest/download/Yuban-Windows-x64.zip)** · [查看所有版本](https://github.com/Treasoni/Xianyuautoagent/releases)
+
+在 Releases 的 **Assets** 里选择 `Yuban-Windows-x64.zip`。仓库的 **Code → Download ZIP** 和版本页的 **Source code** 都只含源码，里面没有 `Yuban.exe`。
+
 **第一次用鱼伴？** 打开[图文使用手册](docs/user-guide.md)，按第 01–05 节完成第一笔模拟月卡交易，再按需练习多店库存、人工接管和退款。截图中的账号、订单和卡密均为演练数据。
 
 需要离线阅读时，下载[离线网页版](docs/Yuban-Guide.html)并用浏览器打开，或使用 [PDF 打印版](output/pdf/Yuban-Guide.pdf)。
 
 ## Windows 首次使用
 
-1. 将 `Yuban-Windows-x64.zip` 解压到可读写目录，保留整个 `Yuban` 文件夹。双击 `Yuban.exe`，浏览器会打开 [本机工作台](http://127.0.0.1:8765)。若没有弹出，手动打开此地址。程序未进行商业代码签名。
+1. 右键 `Yuban-Windows-x64.zip`，选择「全部解压」。进入 `Yuban` 文件夹，保留与程序同级的 `_internal` 文件夹。双击 `Yuban.exe`，浏览器会打开 [本机工作台](http://127.0.0.1:8765)。若没有弹出，手动打开此地址。程序未签名，可在下载目录用 PowerShell 运行 `Get-FileHash .\Yuban-Windows-x64.zip -Algorithm SHA256`，与同版 `SHA256SUMS.txt` 核对。
 2. 设置至少 10 个字符的管理员密码并妥善保存。使用专门的本地密码，无需输入闲鱼信息。关闭网页后服务仍运行，在启动窗口按 Ctrl+C 停止。重新启动后需要登录。
 3. 点击「开始模拟交易」，选「小鱼数字铺 / 设计素材会员 · 月卡」，数量 1，输入「请问怎么发货，能便宜一点吗？」。初始标价 29 元，首次阶梯报价 28 元。勾选使用报价，依次点击「模拟下单」「模拟付款」。
 4. 查看模拟卡密，连续点击两次「重放付款通知」。同一单应只有一份核销记录。切到年卡重试，可体验人工审批。进入「订单管理」可继续处理已有订单。
@@ -86,6 +90,19 @@ npm.cmd --prefix web test
 .\scripts\package.ps1
 .\.venv\Scripts\python.exe scripts/browser-test.py --zip dist/Yuban-Windows-x64.zip
 ```
+
+## 发布 Windows 便携版
+
+普通提交不会发版。每次确定要发布新版本时，先在 `fish/__init__.py` 更新 `__version__`，再执行 `npm.cmd --prefix web version 0.1.1 --no-git-tag-version` 同步前端版本。把示例中的 `0.1.1` 换成实际新版本，更新说明并将改动提交、推送到 `main`。
+
+以下两种方式任选一种。
+
+- **在 GitHub 操作**　打开 [Actions → Windows Release](https://github.com/Treasoni/Xianyuautoagent/actions/workflows/windows-release.yml)，选择 **Run workflow → main → Run workflow**。流程从代码读取版本，验证通过后创建对应标签并发布。
+- **在本地推送标签**　确认当前提交已在远端 `main`，运行 `git tag v0.1.1`，再运行 `git push origin refs/tags/v0.1.1`。标签必须与代码版本一致。
+
+流程会在 Windows x64 上跑测试、构建前端、打包，再解压 ZIP 并启动其中的程序完成浏览器交易测试。全部通过后发布便携包和 SHA-256 校验文件。仓库需允许 GitHub Actions 运行并授予发布任务写入仓库内容的权限，无需另存个人令牌。
+
+发布失败时查看 Actions 中失败的步骤。临时网络问题可重跑原任务。若已创建发布草稿，先检查草稿及附件。需要改代码时使用新版本号，保留已有标签和发布记录。回退时按「备份、升级与回退」一节恢复旧版本与对应快照。
 
 ## 协作环境（仅完整 Git 仓库）
 

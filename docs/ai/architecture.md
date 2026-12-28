@@ -6,6 +6,10 @@
 
 ## 目录与模块
 
+`fish/live.py` 将每个登录窗口与一个内存中的监听任务关联。`web/src/LiveInbox.vue` 与 `web/src/live.ts` 使用仅限本机管理员的 `/api/live/` 查看状态、监听、确认发送、启用自动回复、接管和停止。操作核对档案、窗口、监听标记和版本。紧急接管可使正在处理的旧建议失效。
+
+`fish/live_page.py` 在官网消息标签中核对账号入口、选中会话、聊天标题、网页节点及最后一条消息。历史节点仅标记起点。新文字先由 `fish/live_reply.py` 检查风险、查询当前规格的值守规则和短期上下文，按需交给本机模型选答。发送前复核本人资料和最新消息。新增我方气泡匹配才推进报价，回显不明停发。监听状态与外部值守接入、模拟交易各自独立。
+
 `launcher.py` 在仅监听本机回环地址时启用桌面登录。`fish/personal.py` 管理档案、管理员会话和独立窗口生命周期。`fish/personal_browser.py` 使用 Playwright 驱动系统 Chrome 或 Edge。浏览器使用临时上下文，官网窗口展示二维码，辅助库的 `personal_key` 和 `personal_bindings` 保存本机密钥与带密钥的资料摘要。断开后不保留可登录的浏览器会话。
 
 `web/src/PersonalLogin.vue` 和 `web/src/personal.ts` 只在本地档案下显示登录状态，使用 `/api/personal/` 路由。UI 轮询不会重复提交登录或关联请求。确认关联和打开官网消息时重新加载本人资料核验。登录模块不读取私信，不调用值守和交易接口。打包前后核查 Playwright 驱动文件与已安装发行包的记录和摘要。

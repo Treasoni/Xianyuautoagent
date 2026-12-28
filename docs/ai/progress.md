@@ -36,6 +36,10 @@ T-17 完成 development P5。v0.6.0 Windows 本地候选版新增[个人账号�
 
 T-18 完成 release P3。已将提交 `dfb364a` 推送至 main，标签 [v0.6.0](https://github.com/Treasoni/Xianyuautoagent/releases/tag/v0.6.0) 指向该提交。[Windows Release](https://github.com/Treasoni/Xianyuautoagent/actions/runs/52255022031) 构建并测试后发布 ZIP 和校验文件。已从公开页面下载复验。
 
+T-19 完成 development P5。v0.7.0 Windows 本地候选版在「个人卖家助手」加入[实时客服](../live.md)。每个专用窗口选定一个会话，对新消息拟稿，单独确认后发送或开启自动回复。支持本机模型选答、上下文、报价和人工接管。未提交、推送或发布。
+
+T-20 复核 v0.7.0 候选版的隐私和提交范围。main 同步仅包含 46 个项目文本文件，使用 GitHub 隐私邮箱。便携目录、安装压缩包、源码压缩包和本机测试产物均留在本地。未创建标签或发布版本。
+
 ## 正在进行
 
 参见[任务表](tasks.md)。交接时关联任务编号与实际改动。
@@ -106,11 +110,23 @@ T-18 正式 ZIP 共 70,833,336 字节。运行 `Get-FileHash` 核实 SHA-256 为
 
 T-18 执行 `python scripts/browser-test.py --zip build/t18-assets/Yuban-Windows-x64.zip` 验证公开包的桌面与移动尺寸、备份恢复及管理流程。临时脚本 `python build/t18_upgrade.py` 验证从正式 v0.5.0 升级后保留管理员登录、店铺、规格、暂停及值守规则，默认不建立账号关联。测试只使用模拟数据，未在发布阶段重新登录真实账号。真实使用限制见[已知问题](issues.md)。
 
+T-19 已运行 `python .ai/agent.py verify --run development T-19`，五项通过。后端 549 项、前端 86 项、类型检查与生产构建、打包检查、桌面和窄屏浏览器回归通过。断网测试页经真实 API、决策、输入框、回显及接管完成联测。覆盖历史消息不补发、相同文本多次到达、买家切换、手工输入、消息变更、发送不明、型号与出价区分、敏感内容过滤及审批失效。测试模型使用替身。
+
+T-19 本机 `python build/t19_probe.py` 在本人扫码确认后验证本人资料、官网消息页、会话列表与未读标记的结构。未检测到选中的普通会话和输入框，未主动点选买家、采集私信正文或发送消息。已关闭临时浏览器。真实买家收发、回显及本机模型效果仍待验证。
+
+T-19 已运行 `python scripts/source-package.py`、`pwsh -File scripts/package.ps1 -Versioned -SkipWebBuild`、`python scripts/browser-test.py --zip dist/v0.7.0/Yuban-Windows-x64.zip` 和临时脚本 `python build/t19_upgrade.py`。解压版回归及从 v0.6.0 升级验证通过，保留管理员登录、档案、规格、暂停与值守规则，默认无监听。运行 `actionlint .github/workflows/windows-release.yml`、`git diff --check`、`detect-secrets scan --no-verify --all-files` 并核对源码和便携包。未发现真实凭据和个人资料。依赖驱动的一处字符串匹配已与原版字节核对。保留既有测试客户端弃用和打包可选依赖警告。
+
+T-20 运行 `git check-ignore`、`git diff --cached --check`、`detect-secrets scan --no-verify --all-files`、`actionlint .github/workflows/windows-release.yml` 和 `python .ai/agent.py check --offline`。离线比对源码包的 117 个文件、Windows 包的 286 个条目、解压目录的 275 个文件和 1661 个内嵌模块，核对文档、前端和驱动来源。命中项为合成测试样例与上游驱动中的内嵌片段，未发现真实个人数据或凭据。本次沿用 T-19 功能测试结果，未再次登录真实账号或发送消息。
+
 ## 当前问题
 
 已在本机 Chrome 验证个人扫码和本人资料识别。容器实测、第二台 Windows 机器、真实消息与交易、外部模型和 24 小时连续运行未验证。详见[已知问题](issues.md)。
 
 ## 下一步
+
+T-20 后续如需发布，按发布流程单独核对目标提交、版本、安装包和校验文件。真实会话验证范围仍见 T-19。
+
+T-19 仅在双方同意的测试会话中，先核实官网标题、气泡方向与发送按钮。再用新咨询验证只拟稿，取得发送授权后逐条验证单次发送、实际送达、自动回复和人工接管。未确认布局时保持手动流程。需要回退时先断开并停服，将新版数据另存，使用独立的 v0.6.0 和升级前私人备份恢复。
 
 T-18 维护者跟踪登录窗口状态和升级兼容性。若出现误关联、无法启动或数据异常，应断开登录窗口和接入程序，停止服务，另存新版数据，再用独立目录中的 v0.5.0 和升级前完整备份恢复。重新启用交付前核对升级后的订单和分配记录。
 

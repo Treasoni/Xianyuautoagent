@@ -20,7 +20,7 @@ const shops=computed(()=>state.value.shops.filter(s=>!shop.value||s.id===shop.va
   <section class="hero">
     <div><div class="eyebrow">{{today.toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'})}}</div>
     <h1>今天从哪里开始？</h1>
-    <p>扫码登录闲鱼官网，查看买家咨询。<br>鱼伴帮你算价、拟稿，由你核对并发送。</p>
+    <p>扫码登录闲鱼官网，选择一个会话。<br>核对建议后发送，或单独开启本会话自动回复。</p>
     <button class="btn lime" data-testid="start-assist" @click="go('assist')"><MessageSquareText/>个人卖家助手<ArrowRight/></button></div>
     <img src="/sea.svg" alt="">
   </section>

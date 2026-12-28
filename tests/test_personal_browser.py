@@ -131,5 +131,5 @@ async def check_browser(executable):
         assert (await window.observe())[0] == "verify"
         await page.close()
         assert (await window.observe())[0] == "closed"
-        assert requests.count(login.INBOX) == 2
+        assert requests.count(login.INBOX) == 1
         await browser.close()

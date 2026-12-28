@@ -105,7 +105,7 @@ export function usePersonalLogin(props:Context){
     issue.value=''
     try{
       if(action==='start'&&!await ask(
-        '请核对本地档案「'+name+'」。将在本机打开专用的 Chrome 或 Edge 临时窗口。请在闲鱼官网（www.goofish.com）用闲鱼 App 扫码，仅登录网页，消息仍需手动发送。',
+        '请核对本地档案「'+name+'」。将在本机打开专用的 Chrome 或 Edge 临时窗口。请在闲鱼官网（www.goofish.com）用闲鱼 App 扫码。登录不会开启监听或自动回复。',
         '打开闲鱼官网扫码登录？','打开官网'))return
       if(action==='forget'&&!await ask(
         '这会断开当前连接，并解除「'+name+'」与闲鱼账号的关联。下次需重新扫码并核对账号。',

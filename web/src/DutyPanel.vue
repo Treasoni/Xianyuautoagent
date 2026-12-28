@@ -97,10 +97,15 @@ async function changeProduct(e:Event){
   const select=e.target as HTMLSelectElement
   const id=select.value
   select.value=product.value?.id??''
+  await chooseProduct(id)
+}
+async function chooseProduct(id:string){
+  if(id===product.value?.id)return
   if(operation.value||!items.value.some(p=>p.id===id))return
   if(dirty.value&&!await ask('切换规格会清空尚未保存的规则与交付资料。','切换规格？','放弃并切换'))return
   if(mounted&&props.active)selection.value=id
 }
+defineExpose({chooseProduct})
 function identity(p:Product){
   return {account_id:props.account.id,account_version:props.account.version,product_id:p.id,version:p.version}
 }
@@ -185,7 +190,7 @@ async function handoff(session:Session){
       <div class="row wrap spread">
         <div>
           <h2>自动值守</h2>
-          <p>选好规格就能试聊。个人扫码仅登录网页，自动收发仍需同机运行的授权接入程序。</p>
+          <p>官网实时客服只需保存对应规格的规则，再回个人卖家助手开启监听。外部接入开关仅供同机授权程序使用。</p>
         </div>
         <button class="btn" data-testid="duty-refresh" :disabled="loading||!!operation" @click="refresh">
           <RefreshCw :class="{spin:loading}"/>刷新状态

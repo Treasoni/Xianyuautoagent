@@ -297,6 +297,80 @@ def check_login_panel(page, press, confirm, fit):
     fit()
 
 
+def check_live_panel(page, press, confirm, fit, capture):
+    """Drive the real controls with an isolated owner and simulated message echoes."""
+    ui = page.get_by_test_id
+    personal = "**/api/personal/**"
+    live = "**/api/live/**"
+    owner = dict(status="connected", bound=True, session="b"*32, identity="演***乙", hint="测试窗口")
+    idle = dict(status="idle", token="", rev=0, hint="请在官网选择会话", product_id="", qty=1,
+                thread="", messages=[], draft="", busy=False, unread=0, can_auto=False)
+    state = dict(idle)
+    calls = []
+
+    def respond(route):
+        req = route.request
+        if req.method == "POST":
+            action = req.url.rsplit("/", 1)[-1]
+            data = req.post_data_json
+            assert data["session"] == owner["session"] and data["token"] == state["token"]
+            assert data["rev"] == state["rev"]
+            calls.append(action)
+            state["rev"] += 1
+            if action == "watch":
+                assert data["qty"] == 1 and data["version"] == 1
+                state.update(status="watching", token="c"*32, product_id=data["product_id"],
+                             thread="abc01234", hint="已为最新咨询拟稿，请核对后发送。", unread=2,
+                             messages=[dict(role="buyer", text="这款是什么材质？")],
+                             draft="面料是棉布。", can_auto=True)
+            elif action == "send":
+                state["messages"].append(dict(role="seller", text=state["draft"]))
+                state.update(hint="官网已显示本次回复。", draft="")
+            elif action == "stop":
+                state.update(idle)
+            elif action == "takeover":
+                state.update(status="human", hint="已由人工接管。")
+            else:
+                assert action == "auto"
+                state.update(status="auto", hint="仅自动回复此后收到的新咨询。")
+        route.fulfill(json=state)
+
+    page.route(personal, lambda r: r.fulfill(json=owner))
+    page.route(live, respond)
+    try:
+        press(ui("personal-refresh"))
+        expect(ui("live-status")).to_have_text("未监听")
+        ui("live-qty").fill("0")
+        expect(ui("live-watch")).to_be_disabled()
+        ui("live-qty").fill("1")
+        press(ui("live-watch"))
+        confirm("开始监听")
+        expect(ui("live-draft")).to_have_text("面料是棉布。")
+        fit()
+        capture("live")
+        press(ui("live-send"))
+        confirm("取消")
+        expect(page.locator('.el-message-box')).to_have_count(0)
+        assert calls == ["watch"]
+        press(ui("live-send"))
+        confirm("确认发送")
+        expect(ui("live-messages")).to_contain_text("面料是棉布。")
+        press(ui("live-auto"))
+        confirm("开启自动回复")
+        expect(ui("live-status")).to_have_text("自动回复中")
+        fit()
+        press(ui("live-takeover"))
+        expect(ui("live-status")).to_have_text("已转人工")
+        press(ui("live-stop"))
+        expect(ui("live-status")).to_have_text("未监听")
+        assert calls == ["watch", "send", "auto", "takeover", "stop"]
+    finally:
+        page.unroute(personal)
+        page.unroute(live, respond)
+    press(ui("personal-refresh"))
+    expect(ui("live-inbox")).to_have_count(0)
+
+
 def check_assistant(page, tag, press, fit, tmp):
     ui = page.get_by_test_id
     def capture(name):
@@ -346,6 +420,7 @@ def check_assistant(page, tag, press, fit, tmp):
     trial('你好','想了解哪一款')
     trial('你好','静默')
     press(ui('duty-back'))
+    check_live_panel(page, press, confirm, fit, capture)
     press(ui('assist-rehearse'))
     expect(ui('assist-rehearsal')).to_contain_text('105')
     expect(ui('personal-inbox')).to_have_attribute('href','https://www.goofish.com/im')

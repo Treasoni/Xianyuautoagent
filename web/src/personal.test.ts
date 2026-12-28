@@ -29,11 +29,12 @@ afterEach(()=>{
 })
 
 describe('个人网页登录',()=>{
-  it('首屏提示在官网登录、手动回复和关闭后重扫，不自动启动',async()=>{
+  it('首屏提示在官网选会话、分别开启监听和自动回复，不自动启动',async()=>{
     const html=await renderToString(createSSRApp(PersonalLogin,{account,paused:false}))
     expect(html).toContain('personal-login')
-    expect(html).toContain('仅登录闲鱼官网')
-    expect(html).toContain('消息需手动发送')
+    expect(html).toContain('在官网选择一个会话')
+    expect(html).toContain('监听和自动回复需分别开启')
+    expect(html).not.toContain('live-inbox')
     expect(html).toContain('重新扫码')
     expect(html).toContain('昵称和头像')
     expect(html).toContain('无法唯一识别平台账号')

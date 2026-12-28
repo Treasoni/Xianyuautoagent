@@ -29,7 +29,7 @@ HINT = {
     "checking": "正在核对官网显示的本人账号，请保留登录窗口。",
     "verify": "请在官网窗口按平台提示完成验证。",
     "confirm": "请在官网核对本人昵称和头像，再确认关联。资料可能重复或变化，本机核对码仅供参考。",
-    "connected": "已核对官网显示的个人资料。请在官网手动处理私信，工作台不会自动收发或操作订单。",
+    "connected": "已核对官网显示的个人资料。打开消息后可选择会话并单独启用实时客服。",
     "expired": "登录已过期或超时，请重新扫码。",
     "closed": "连接已断开。如需继续，请重新登录。",
     "failed": "无法核实官网登录状态。请关闭仍打开的专用窗口，检查浏览器和网络后重试。",
@@ -76,6 +76,14 @@ class Window:
     wake: asyncio.Event = field(default_factory=asyncio.Event)
     command: str = ""
     reply: asyncio.Future | None = None
+    inbox: object | None = None
+    live: object | None = None
+
+    def clear_inbox(self):
+        if self.live:
+            self.live.stop()
+            self.live = None
+        self.inbox = None
 
     def check(self, conn):
         now = time.monotonic()
@@ -107,6 +115,7 @@ class Window:
                 raise End("expired")
             if self.status == "connected":
                 self.deadline = time.monotonic() + LOGIN_SECONDS
+                self.clear_inbox()
             self.status, self.identity = status, ""
             return
         if (status != "identified" or not re.fullmatch("profile:[0-9a-f]{64}", marker)
@@ -136,10 +145,23 @@ class Window:
         self.identity = f"{first}***{last} · 本机核对码 {digest.hex()[:6]}"
         if self.status != "connected":
             self.status = "connected" if command == "confirm" else "confirm"
+        if command == "verify":
+            return nickname
 
-    def respond(self):
+    async def request(self, command):
+        if command == "verify" and self.command == "messages":
+            await asyncio.shield(self.reply)
+        required = "confirm" if command == "confirm" else "connected"
+        if self.status != required or self.command:
+            db.problem("登录状态已变化或正在核对，请稍后刷新。", 409)
+        self.command = command
+        self.reply = asyncio.get_running_loop().create_future()
+        self.wake.set()
+        return await asyncio.shield(self.reply)
+
+    def respond(self, nickname=None):
         if self.reply and not self.reply.done():
-            self.reply.set_result(None)
+            self.reply.set_result(nickname)
         self.reply, self.command = None, ""
 
 
@@ -171,13 +193,18 @@ class Manager:
                 command = window.command
                 window.wake.clear()
                 window.validate()
-                await window.inspect(browser, command, fresh=bool(command))
+                nickname = await window.inspect(browser, command, fresh=bool(command))
                 if command == "messages":
                     await asyncio.wait_for(browser.messages(), 30)
                     window.validate()
                     await window.inspect(browser, command, fresh=True)
+                    page = getattr(browser, "inbox", None)
+                    if window.live and page is not window.inbox:
+                        window.live.lose("官网消息窗口已变化，请选中会话后重新监听。")
+                    window.inbox = page
                 if command:
-                    window.respond()
+                    window.respond(nickname)
+                del nickname
                 delay = CONNECTED_SECONDS if window.status == "connected" else POLL_SECONDS
                 with suppress(TimeoutError):
                     await asyncio.wait_for(window.wake.wait(), delay)
@@ -189,6 +216,7 @@ class Manager:
             # Browser exceptions may contain account details and full URLs.
             final = "failed"
         finally:
+            window.clear_inbox()
             if window.status not in TERMINAL:
                 window.status, window.identity = final, ""
             try:
@@ -206,6 +234,7 @@ class Manager:
         window.respond()
 
     async def stop(self, window, status="closed"):
+        window.clear_inbox()
         if window.status not in TERMINAL:
             window.status, window.identity = status, ""
             window.task.cancel()
@@ -300,11 +329,7 @@ async def execute(account_id: assist.Id, action: Literal["start", "confirm", "me
             db.problem("该档案已有窗口，请先断开。", 409)
         manager.start(Window(account_id, data.account_version, _local_owner(request), request.app.state))
     else:
-        required = "confirm" if action == "confirm" else "connected"
-        if not window or window.version != data.account_version or window.status != required or window.command:
+        if not window or window.version != data.account_version:
             db.problem("登录状态已变化或正在核对，请稍后刷新。", 409)
-        window.command = action
-        window.reply = asyncio.get_running_loop().create_future()
-        window.wake.set()
-        await window.reply
+        await window.request(action)
     return _context(request, account_id, data.account_version)[1]

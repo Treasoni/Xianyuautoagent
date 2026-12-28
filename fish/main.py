@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from filelock import FileLock
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import __version__, archive, assist, chat, db, duty, identity, notify, personal, readonly, safety, trade, vault
+from . import __version__, archive, assist, chat, db, duty, identity, live, notify, personal, readonly, safety, trade, vault
 from .db import tx, rows
 
 PUBLIC = {'/api/auth', '/api/login', '/api/setup', '/api/health'}
@@ -114,6 +114,8 @@ def create_app(directory=None, *, workers=True, personal_app=None, desktop_login
 
     @app.exception_handler(RequestValidationError)
     async def validation(request,exc):
+        if request.url.path.startswith('/api/live/'):
+            return err('请刷新监听状态并重新确认操作',422)
         if request.url.path.startswith('/api/personal/'):
             return err('请刷新档案后重新核对登录窗口',422)
         if request.url.path.startswith('/api/readonly/'):
@@ -153,6 +155,8 @@ def create_app(directory=None, *, workers=True, personal_app=None, desktop_login
                 if 'transfer-encoding' in request.headers and path!='/api/restore':
                     return err('请使用已知长度的请求',411)
                 safe = PUBLIC | {'/api/logout','/api/assist/pause','/api/readonly/disconnect'}
+                if path.startswith('/api/live/') and path.endswith(('/takeover','/stop')):
+                    safe = safe | {path}
                 if path.startswith('/api/personal/') and path.endswith(('/disconnect','/forget')):
                     safe = safe | {path}
                 if path not in safe:
@@ -213,7 +217,7 @@ def create_app(directory=None, *, workers=True, personal_app=None, desktop_login
             response.headers['Cache-Control']='no-store'
         return response
 
-    for module in (identity,trade,chat,notify,archive,assist,readonly,vault,duty,personal):
+    for module in (identity,trade,chat,notify,archive,assist,readonly,vault,duty,personal,live):
         app.include_router(module.router,prefix='/api')
 
     @app.get('/api/health')

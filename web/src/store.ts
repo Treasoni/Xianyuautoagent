@@ -41,9 +41,9 @@ export function success(s:string){
   toast?.close()
   toast=ElMessage({type:'success',message:s,duration:1750,grouping:true,customClass:'success-toast'})
 }
-export async function ask(message:string,title='确认操作',button='确认'){
+export async function ask(message:string,title='确认操作',button='确认',customClass=''){
   try{
-    await ElMessageBox.confirm(message,title,{confirmButtonText:button,cancelButtonText:'取消',closeOnClickModal:false,distinguishCancelAndClose:true})
+    await ElMessageBox.confirm(message,title,{confirmButtonText:button,cancelButtonText:'取消',closeOnClickModal:false,distinguishCancelAndClose:true,customClass})
     return true
   }catch{return false}
 }

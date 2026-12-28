@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import {computed,onBeforeUnmount,onMounted,ref,shallowRef,watch} from 'vue'
+import {computed,nextTick,onBeforeUnmount,onMounted,ref,shallowRef,watch} from 'vue'
 import {ArrowRight,ArrowUpRight,BookOpenCheck,LockKeyhole,MessageSquareText,PauseCircle,PlayCircle,Plus,Store,Trash2} from 'lucide-vue-next'
 import Assistant from './Assistant.vue'
 import PersonalLogin from './PersonalLogin.vue'
+import {autoReplies,returnToLive} from './live'
 import DutyPanel from './DutyPanel.vue'
 import ShopWizard from './ShopWizard.vue'
 import ReadonlyPanel from './ReadonlyPanel.vue'
@@ -20,6 +21,12 @@ const stale=computed(()=>edit.value?.version!==account.value?.version)
 const paused=computed(()=>!!(data.value?.paused||state.value.paused||state.value.frozen))
 const products=computed(()=>data.value?.products.filter(p=>p.account_id===account.value?.id)||[])
 const duty=ref(false), visitedDuty=ref(false)
+const dutyPanel=ref<InstanceType<typeof DutyPanel>>()
+async function settings(id:string){
+  duty.value=visitedDuty.value=true
+  await nextTick()
+  await dutyPanel.value?.chooseProduct(id)
+}
 watch([()=>account.value?.id,()=>props.access,()=>props.review],()=>{
   duty.value=visitedDuty.value=false
 })
@@ -31,6 +38,15 @@ function select(item?:Account){
   adding.value=false
   reset()
 }
+watch([returnToLive,data,()=>props.access,()=>props.review],()=>{
+  if(!returnToLive.value||!data.value||props.access||props.review)return
+  const item=data.value.accounts.find(a=>a.id===returnToLive.value)
+  returnToLive.value=''
+  if(!item)return
+  select(item)
+  duty.value=false
+  nextTick(()=>document.getElementById('personal-login')?.scrollIntoView({block:'start'}))
+})
 async function load(){
   const n=++seq
   try{
@@ -38,6 +54,10 @@ async function load(){
     if(!mounted||n!==seq)return
     failed.value=false
     data.value=result
+    for(const id of autoReplies.keys()){
+      const account=result.accounts.find(a=>a.id===id)
+      if(!account||account.channel!=='local'||account.blocked||account.expired)autoReplies.delete(id)
+    }
     const item=result.accounts.find(a=>a.id===activeAccount.value?.id)
     if(!item||!edit.value)select(item??result.accounts[0])
     else activeAccount.value=item
@@ -167,9 +187,10 @@ function manage(remove=false){
             <button :class="{chosen:!duty}" :aria-pressed="!duty" data-testid="duty-back" @click="duty=false">个人卖家助手</button>
             <button :class="{chosen:duty}" :aria-pressed="duty" data-testid="duty-open" @click="duty=visitedDuty=true">自动值守</button>
           </div>
-          <PersonalLogin v-if="!duty&&account.channel==='local'" :key="'login-'+account.id" :account="account" :paused="paused"/>
+          <PersonalLogin v-if="!duty&&account.channel==='local'" :key="'login-'+account.id" :account="account" :paused="paused"
+            :products="products" @settings="settings"/>
           <Assistant v-show="!duty" :key="account.id" :account="account" :products="products" :paused="paused" @refresh="load"/>
-          <DutyPanel v-if="visitedDuty" v-show="duty" :key="'duty-'+account.id" :active="duty" :account="account"
+          <DutyPanel ref="dutyPanel" v-if="visitedDuty" v-show="duty" :key="'duty-'+account.id" :active="duty" :account="account"
             :products="products" :paused="paused" @edit="duty=false"/>
         </template>
         <div class="access" v-else-if="edit">

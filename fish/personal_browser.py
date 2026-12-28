@@ -180,9 +180,10 @@ class Session:
         return "identified", "profile:" + digest, nick
 
     async def messages(self):
-        if self.inbox is None or self.inbox.is_closed() or self.inbox.url != INBOX:
+        if (self.inbox is None or self.inbox.is_closed() or not _official(self.inbox.url)
+                or urlsplit(self.inbox.url).path.rstrip("/") != "/im"):
             self.inbox = await self.page.context.new_page()
-        await self.inbox.goto(INBOX, wait_until="domcontentloaded", timeout=15000)
+            await self.inbox.goto(INBOX, wait_until="domcontentloaded", timeout=15000)
         if not _official(self.inbox.url) or urlsplit(self.inbox.url).path.rstrip("/") != "/im":
             raise RuntimeError("Official inbox unavailable")
         await self.inbox.bring_to_front()

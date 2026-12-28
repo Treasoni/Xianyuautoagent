@@ -1,11 +1,17 @@
 <script setup lang="ts">
-import {computed,onMounted,onBeforeUnmount} from 'vue'
+import {computed,onMounted,onBeforeUnmount,watch} from 'vue'
 import {Check,MessagesSquare,QrCode,RefreshCw,Unplug} from 'lucide-vue-next'
-import type {Account} from './assist'
+import type {Account,Product} from './assist'
 import {labels,usePersonalLogin} from './personal'
+import LiveInbox from './LiveInbox.vue'
+import {autoReplies} from './live'
 
-const props=defineProps<{account:Account;paused:boolean}>()
+const props=defineProps<{account:Account;paused:boolean;products?:Product[]}>()
+defineEmits<{settings:[id:string]}>()
 const {state,actions,busy,issue,blocked,refresh,act}=usePersonalLogin(props)
+watch(state,s=>{
+  if(s&&s.status!=='connected')autoReplies.delete(props.account.id)
+})
 const badge=computed(()=>{
   if(!state.value)return 'muted'
   if(state.value.status==='connected')return 'mint'
@@ -23,7 +29,7 @@ onBeforeUnmount(()=>window.removeEventListener('focus',checkOnFocus))
 </script>
 
 <template>
-  <section class="card login" data-testid="personal-login" aria-label="闲鱼网页登录">
+  <section id="personal-login" class="card login" data-testid="personal-login" aria-label="闲鱼网页登录">
     <div class="row intro">
       <span class="tile mint"><QrCode/></span>
       <div class="fill" role="status" aria-live="polite">
@@ -38,7 +44,7 @@ onBeforeUnmount(()=>window.removeEventListener('focus',checkOnFocus))
         </p>
         <p v-if="blocked&&state?.status!=='unavailable'">当前档案已暂停或过期，暂时无法登录或打开消息。</p>
         <p v-if="issue" class="issue">{{issue}}</p>
-        <small>仅登录闲鱼官网，消息需手动发送。关闭 Chrome 或 Edge 专用临时窗口后需重新扫码。</small>
+        <small>登录后点「打开消息」，在官网选择一个会话。监听和自动回复需分别开启。关闭专用窗口后需重新扫码。</small>
         <small>本机用官网显示的本人昵称和头像生成核对码，无法唯一识别平台账号。改名或更换头像后可能需重新关联。</small>
       </div>
     </div>
@@ -61,10 +67,12 @@ onBeforeUnmount(()=>window.removeEventListener('focus',checkOnFocus))
       </button>
     </div>
   </section>
+  <LiveInbox v-if="state?.bound&&actions?.messages&&!blocked" :account="account" :products="products??[]"
+    :session="state.session" @settings="$emit('settings',$event)"/>
 </template>
 
 <style scoped>
-.login{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:18px 20px;background:linear-gradient(105deg,#eefaf5,#fff 78%);border-color:#c9e9dc}
+.login{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:18px 20px;background:linear-gradient(105deg,#eefaf5,#fff 78%);border-color:#c9e9dc;scroll-margin-top:120px}
 .intro{align-items:flex-start;flex:1 1 340px}
 .title,.controls{gap:8px}
 .title{margin-bottom:4px}

@@ -24,7 +24,7 @@ def files(tmp_path, monkeypatch):
     (tmp_path/"docs").mkdir()
     entries = {"Yuban/Yuban.exe": b"launcher", check.INTERNAL+"web/dist/index.html": b"test"}
     for name in ["README.md", "docs/assist-guide.md", "docs/personal-seller.md", "docs/reconcile.md",
-                 "docs/vault.md", "docs/duty.md", "docs/login.md"]:
+                 "docs/vault.md", "docs/duty.md", "docs/login.md", "docs/live.md"]:
         (tmp_path/name).write_bytes(name.encode())
         entries["Yuban/"+name] = name.encode()
     entries["Yuban/QuickStart.txt"] = entries["Yuban/docs/assist-guide.md"]
@@ -63,7 +63,7 @@ def test_verified_windows_driver_and_guides(files):
 
 
 @pytest.mark.parametrize("name", [check.INTERNAL+NODE, check.INTERNAL+CLI, check.INTERNAL+BROWSERS,
-                                   "Yuban/docs/login.md", "Yuban/QuickStart.txt"])
+                                   "Yuban/docs/login.md", "Yuban/docs/live.md", "Yuban/QuickStart.txt"])
 def test_reject_changed_or_missing_release_files(files, name):
     entries, _ = files
     original = entries.pop(name)

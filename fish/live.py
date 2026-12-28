@@ -1,15 +1,16 @@
-"""One in-memory conversation per explicitly selected desktop login window."""
+"""Up to three independent conversations per desktop login, held in memory."""
 import asyncio
 from contextlib import suppress
 import hashlib
+import math
 import secrets
 import time
 from typing import Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from pydantic import Field
 
-from . import assist, db, duty_rules, live_page, live_reply, personal, personal_browser
+from . import assist, db, duty, duty_rules, live_page, live_reply, personal, personal_browser
 
 router = APIRouter(prefix="/live")
 POLL = 1.0
@@ -24,6 +25,7 @@ HIDDEN = "内容已隐藏，请在官网核对。"
 
 
 class Action(assist.Payload):
+    slot: int = Field(default=1, ge=1, le=3, strict=True)
     session: assist.Id
     account_version: assist.Version
     token: str = Field(pattern=r"^(?:[a-f0-9]{32})?$")
@@ -31,6 +33,7 @@ class Action(assist.Payload):
     product_id: assist.Id | None = None
     version: assist.Version | None = None
     qty: int | None = Field(default=None, ge=1, le=100)
+    delay_seconds: int = Field(default=0, ge=0, le=30, strict=True)
 
 
 class Superseded(Exception):
@@ -42,13 +45,28 @@ async def _close(reader):
         await asyncio.wait_for(reader.close(), 3)
 
 
-def _idle(window):
+def _idle(window, opened):
     hint = "请先登录并核对个人账号。"
     if window and window.status == "connected":
         hint = ("请在官网消息页选中要监听的会话，再核对对应的商品规格。"
-                if window.inbox is not None else "请先点击「打开消息」，在官网选中会话。")
+                if opened else "请先打开当前消息标签页，在官网选中会话。")
     return dict(status="idle", hint=hint, token="", rev=0, product_id="", qty=1,
+                records=[], received=0, sent=0, delay_seconds=0, wait_seconds=0, remaining_seconds=0,
                 thread="", messages=[], draft="", unread=0, busy=False, can_auto=False)
+
+
+def _result(window, slot):
+    slots = []
+    for number in (1, 2, 3):
+        opened = window is not None and window.page(number) is not None
+        watch = window.watches.get(number) if window else None
+        view = watch.view() if watch else _idle(window, opened)
+        # Only the selected tab may expose the conversation or its operation token.
+        summary = {key: view[key] for key in ("status", "thread", "product_id", "qty", "busy", "received", "sent")}
+        slots.append(dict(summary, slot=number, opened=opened))
+        if number == slot:
+            selected = view
+    return dict(selected, slot=slot, slots=slots)
 
 
 def _settings(window, product_id, version):
@@ -59,6 +77,8 @@ def _settings(window, product_id, version):
         rule = db.one(conn, """SELECT revision,policy,enabled FROM duty_rules
             WHERE account_id=? AND account_version=? AND product_id=? AND version=?""",
                       (window.key, window.version, product_id, version))
+        if rule:
+            rule["shared_revision"], rule["shared"] = duty.shared_keywords(conn, window.key, window.version)
     if not rule:
         db.problem("请先为当前商品规格保存最新的值守规则。", 409)
     return product, rule
@@ -67,13 +87,20 @@ def _settings(window, product_id, version):
 class Watch:
     def __init__(self, window, data, reader, product, rule):
         self.window, self.reader = window, reader
+        self.slot = data.slot
+        self.peer_key = ""
         self.product, self.rule, self.qty = product, rule, data.qty
         self.policy = duty_rules.Policy.model_validate_json(rule["policy"])
+        self.policy._shared = rule["shared"]
+        self.delay = data.delay_seconds
+        self.send_after = 0
+        self.records = []
         self.token = secrets.token_hex(16)
         self.rev = 1
         self.thread = self.cursor = ""
         self.seen = {}
         self.received = self.sent = self.unread = 0
+        self.incoming = 0
         self.busy = self.sending = False
         self.deadline = time.monotonic() + LIFETIME
         self.messages, self.turns, self.pending = [], [], []
@@ -83,10 +110,19 @@ class Watch:
         self.task = None
         self.cleanup = None
 
+    def note(self, event, detail):
+        # Use fixed UI descriptions only. No account labels, message bodies or model responses.
+        self.records.insert(0, dict(at=int(time.time()), event=event, detail=detail))
+        del self.records[30:]
+
     def view(self):
         active = self.status in ("watching", "auto", "human")
         external = self.rule["enabled"] and active
+        now = time.monotonic()
         return dict(status=self.status, hint=EXTERNAL if external else self.hint,
+                    records=self.records[:], received=self.incoming, sent=self.sent,
+                    delay_seconds=self.delay, wait_seconds=max(0, math.ceil(self.send_after - now)),
+                    remaining_seconds=max(0, math.ceil(self.deadline - now)) if active else 0,
                     token=self.token, rev=self.rev, product_id=self.product["id"], qty=self.qty,
                     thread=hashlib.sha256(self.thread.encode()).hexdigest()[:8] if self.thread else "",
                     messages=self.messages[-30:], draft=self.proposal["reply"] if self.proposal else "",
@@ -96,6 +132,8 @@ class Watch:
     def reset(self, status, hint):
         self.rev += 1
         self.status, self.hint = status, hint
+        self.send_after = 0
+        self.note({"lost":"监听失效", "human":"人工接管", "watching":"恢复拟稿"}[status], hint)
         self.turns.clear()
         self.pending.clear()
         self.history = self.proposal = None
@@ -129,12 +167,13 @@ class Watch:
             self.reset("human", hint)
 
     def check(self, rev):
-        if self.rev != rev or self.window.live is not self or self.status == "lost":
+        if self.rev != rev or self.window.watches.get(self.slot) is not self or self.status == "lost":
             raise Superseded()
         if time.monotonic() >= self.deadline:
             self.lose("本次监听已满 30 分钟，请核对当前会话后重新监听。")
             raise Superseded()
-        if (self.window.status != "connected" or self.window.inbox is None
+        if (self.window.status != "connected" or self.window.page(self.slot) is None
+                or getattr(self.reader, "peer_key", self.thread) != self.peer_key
                 or personal_browser.debug_enabled()):
             raise ValueError
         _, rule = _settings(self.window, self.product["id"], self.product["version"])
@@ -177,10 +216,15 @@ class Watch:
         self.cursor = ids[-1] if ids else ""
         self.unread, self.busy = frame["unread"], frame["busy"]
         if baseline:
+            self.note("开始监听", "已跳过已有记录，仅为后续新咨询拟稿。")
             if self.busy:
                 self.takeover("检测到输入框有内容，已切换到人工处理。")
             return
         self.received += len(added)
+        count = sum(e["role"] == "buyer" for e in added)
+        self.incoming += count
+        if count:
+            self.note("收到咨询", f"新增 {count} 条买家消息。")
         if self.received >= MAX_EVENTS:
             self.lose("已达到本轮消息数量上限，请在官网核对后重新监听。")
             return
@@ -194,7 +238,11 @@ class Watch:
             self.sending = False
             self.sent += 1
             self.hint = "官网已显示本次回复。"
+            self.note("网页回显", self.hint)
         if added:
+            if self.proposal and echo is None:
+                self.note("取消旧建议", "会话出现新消息，之前的建议不再发送。")
+            self.send_after = 0
             self.rev += 1
             self.proposal = None
         if self.busy and self.status != "human":
@@ -230,7 +278,7 @@ class Watch:
         self.pending.clear()
 
     async def read(self, rev, echo=None):
-        if self.rev != rev or self.window.live is not self:
+        if self.rev != rev or self.window.watches.get(self.slot) is not self:
             raise Superseded()
         frame = await self.snapshot()
         self.check(rev)
@@ -251,16 +299,25 @@ class Watch:
         if self.rev != rev:
             return
         self.rev += 1
+        intent = result.get("intent")
+        reason = intent if intent in {"关键词", "通用关键词", "复述上文", "商品说明", "价格咨询",
+                                      "语义匹配", "欢迎语", "发货咨询", "交付咨询"} else "本地规则"
         if result["action"] == "silent":
             self.remember()
             self.hint = "当前规则无需回复，继续监听。"
+            self.note("静默", f"{reason}，本轮不回复。")
         elif result["action"] != "reply" or not live_reply.safe_text(result["reply"]):
             self.takeover("此次咨询需要人工核实，已停止自动回复。")
         else:
             self.proposal = result
             self.expires = time.monotonic() + DRAFT_SECONDS
             self.hint = "已为最新咨询拟稿，请核对后发送。"
-            if self.status == "auto":
+            self.note("生成建议", reason)
+            if self.status == "auto" and self.delay:
+                self.send_after = time.monotonic() + self.delay
+                self.hint = "正在等待自动回复。新消息会取消本次建议，接管可停止发送。"
+                self.note("等待发送", f"{self.delay} 秒后重新核对会话。")
+            elif self.status == "auto":
                 await self.send(self.rev)
 
     async def send(self, rev):
@@ -272,7 +329,9 @@ class Watch:
             self.takeover("建议已过期或不再适用，请在官网处理。")
             return
         self.sending = True
+        self.send_after = 0
         self.hint = "正在核对官网回显，请勿重复发送。"
+        self.note("尝试发送", "自动回复" if self.status == "auto" else "手动确认")
         echo = await asyncio.wait_for(self.reader.send(
             self.thread, self.cursor, self.proposal["reply"], lambda: self.allowed(rev)), 15)
         if not echo:
@@ -289,10 +348,15 @@ class Watch:
             if action == "send":
                 await self.send(rev)
                 return
-            if action == "auto":
+            if action in ("auto", "resume"):
                 await self.window.request("verify")
             await self.read(rev)
-            if action == "auto":
+            if action == "resume":
+                if self.busy or self.rev != rev or self.status != "human":
+                    self.takeover("会话已有变化，请核对后再恢复拟稿。")
+                else:
+                    self.reset("watching", "只为之后的新咨询拟稿，发送仍需单独确认。")
+            elif action == "auto":
                 if self.busy or self.rev != rev:
                     self.takeover("会话已有变化，请核对后再启用自动回复。")
                 else:
@@ -300,6 +364,10 @@ class Watch:
                     self.proposal = None
                     self.rev += 1
                     self.status, self.hint = "auto", "仅自动回复此后收到的新咨询。"
+                    self.note("开启自动回复", self.hint)
+            elif (self.rev == rev and self.status == "auto" and self.proposal
+                  and self.send_after and time.monotonic() >= self.send_after):
+                await self.send(rev)
             elif self.rev == rev and self.pending and not self.proposal:
                 # Wait for one quiet poll to combine adjacent buyer messages.
                 await self.decide(rev)
@@ -328,19 +396,33 @@ def _window(request, key, data=None):
 
 
 @router.get("/{account_id}")
-async def status(account_id: assist.Id, request: Request):
-    window = _window(request, account_id)
-    return window.live.view() if window and window.live else _idle(window)
+async def status(account_id: assist.Id, request: Request, slot: int = Query(1, ge=1, le=3)):
+    return _result(_window(request, account_id), slot)
 
 
 @router.post("/{account_id}/{action}")
-async def execute(account_id: assist.Id, action: Literal["watch", "auto", "takeover", "stop", "send"],
+async def execute(account_id: assist.Id,
+                  action: Literal["open", "watch", "auto", "resume", "takeover", "takeover_all", "stop", "send"],
                   data: Action, request: Request):
     window = _window(request, account_id, data)
-    current = window.live
+    slot = data.slot
+    current = window.watches.get(slot)
     stale = "监听状态已变化，请刷新后再操作。"
+    if action != "watch" and data.model_fields_set & {"product_id", "version", "qty", "delay_seconds"}:
+        db.problem("修改规格、数量或延时前请先停止监听。", 422)
+    if action == "takeover_all":
+        # Invalidate watches still waiting for a profile check or the initial DOM snapshot.
+        window.takeover_epoch += 1
+        for watch in window.watches.values():
+            watch.takeover()
+        return _result(window, slot)
     if (current.token if current else "") != data.token:
         db.problem(stale, 409)
+    if action == "open":
+        await window.request("messages", slot)
+        if _window(request, account_id, data) is not window or window.page(slot) is None:
+            db.problem("当前消息标签页没有打开，请重试。", 409)
+        return _result(window, slot)
     if action not in ("takeover", "stop") and (current.rev if current else 0) != data.rev:
         db.problem(stale, 409)
     if action == "watch":
@@ -348,51 +430,64 @@ async def execute(account_id: assist.Id, action: Literal["watch", "auto", "takeo
             db.problem("请选择商品规格与数量。", 422)
         if current and current.status != "lost":
             db.problem("请先停止当前监听。", 409)
-        if window.inbox is None:
-            db.problem("请先在个人登录窗口打开消息。", 409)
+        page = window.page(slot)
+        if page is None:
+            db.problem("请先打开当前消息标签页。", 409)
+        epoch = window.takeover_epoch
         product, rule = _settings(window, data.product_id, data.version)
         nickname = await window.request("verify")
-        if _window(request, account_id, data) is not window or window.inbox is None:
+        if (_window(request, account_id, data) is not window or window.page(slot) is not page
+                or window.takeover_epoch != epoch or window.watches.get(slot) is not current):
             db.problem(stale, 409)
-        page = window.inbox
         reader = None
         try:
             try:
                 reader = live_page.Reader(page, nickname)
                 watch = Watch(window, data, reader, product, rule)
                 watch.merge(await watch.snapshot(), baseline=True)
+                watch.peer_key = getattr(reader, "peer_key", watch.thread)
+                if not isinstance(watch.peer_key, str) or not watch.peer_key:
+                    raise ValueError
+            except live_page.LayoutError as exc:
+                db.problem(exc.hint, 409)
             except Exception:
                 db.problem("请在官网打开并选中一个可核对的会话。", 409)
-            if (_window(request, account_id, data) is not window or window.live is not current
-                    or page is not window.inbox or _settings(window, data.product_id, data.version)[1] != rule):
+            if (_window(request, account_id, data) is not window or window.watches.get(slot) is not current
+                    or window.takeover_epoch != epoch or page is not window.page(slot)
+                    or _settings(window, data.product_id, data.version)[1] != rule):
                 db.problem(stale, 409)
-            window.live = watch
+            # Check and reserve synchronously after the final await: two concurrent
+            # starts for the same buyer cannot both claim the conversation.
+            if any(window.page(number) is not None and other.status != "lost"
+                   and other.peer_key == watch.peer_key for number, other in window.watches.items()):
+                db.problem("其他消息标签页已监听同一买家，请先停止原监听。", 409)
+            window.watches[slot] = watch
             watch.task = asyncio.create_task(watch.run())
-            return watch.view()
+            return _result(window, slot)
         except BaseException:
             if reader is not None:
                 await _close(reader)
             raise
-    if data.model_fields_set & {"product_id", "version", "qty"}:
-        db.problem("修改规格或数量前请先停止监听。", 422)
     if not current:
         db.problem(stale, 409)
     if action == "stop":
         current.stop()
-        window.live = None
-        return _idle(window)
+        del window.watches[slot]
+        return _result(window, slot)
     if action == "takeover":
         current.takeover()
-        return current.view()
+        return _result(window, slot)
     async with current.lock:
-        if current.rule["enabled"]:
+        if current.rule["enabled"] and action != "resume":
             db.problem(EXTERNAL, 409)
-        if window.live is not current or current.rev != data.rev or not current.view()["can_auto"]:
+        if (window.watches.get(slot) is not current or current.rev != data.rev or current.busy
+                or current.sending or window.page(slot) is None):
             db.problem(stale, 409)
         if (action == "send" and (current.status != "watching" or not current.proposal)
+                or action == "resume" and current.status != "human"
                 or action == "auto" and current.status not in ("watching", "human")):
             db.problem(stale, 409)
         await current.step(action)
-    if _window(request, account_id, data).live is not current:
+    if _window(request, account_id, data).watches.get(slot) is not current:
         db.problem(stale, 409)
-    return current.view()
+    return _result(window, slot)

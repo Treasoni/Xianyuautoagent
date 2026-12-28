@@ -155,7 +155,7 @@ def create_app(directory=None, *, workers=True, personal_app=None, desktop_login
                 if 'transfer-encoding' in request.headers and path!='/api/restore':
                     return err('请使用已知长度的请求',411)
                 safe = PUBLIC | {'/api/logout','/api/assist/pause','/api/readonly/disconnect'}
-                if path.startswith('/api/live/') and path.endswith(('/takeover','/stop')):
+                if path.startswith('/api/live/') and path.endswith(('/takeover','/takeover_all','/stop')):
                     safe = safe | {path}
                 if path.startswith('/api/personal/') and path.endswith(('/disconnect','/forget')):
                     safe = safe | {path}

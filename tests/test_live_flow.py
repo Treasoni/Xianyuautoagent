@@ -28,18 +28,24 @@ def test_offline_web_inbox_conversation(tmp_path, monkeypatch):
     class OfflineWindow(Browser):
         engine = browser = None
 
-        async def messages(self):
+        async def messages(self, slot=1):
             # Run Playwright on the same event loop as the real personal window task.
             from playwright.async_api import async_playwright
 
-            self.engine = await async_playwright().start()
-            self.browser = await self.engine.chromium.launch(
-                headless=True, executable_path=str(executable),
-                args=["--host-resolver-rules=MAP * ~NOTFOUND", "--disable-background-networking"])
-            context = await self.browser.new_context(offline=True, service_workers="block")
-            await context.route("**/*", intercept)
-            self.inbox = await context.new_page()
-            await self.inbox.goto(login.INBOX)
+            if not self.engine:
+                self.engine = await async_playwright().start()
+                self.browser = await self.engine.chromium.launch(
+                    headless=True, executable_path=str(executable),
+                    args=["--host-resolver-rules=MAP * ~NOTFOUND", "--disable-background-networking"])
+                self.context = await self.browser.new_context(offline=True, service_workers="block")
+                await self.context.route("**/*", intercept)
+                self.pages = {}
+            if slot not in self.pages:
+                page = await self.context.new_page()
+                await page.goto(login.INBOX)
+                self.pages[slot] = page
+            self.inbox = self.pages[1]
+            return self.pages[slot]
 
         async def close(self):
             try:
@@ -93,6 +99,33 @@ def test_offline_web_inbox_conversation(tmp_path, monkeypatch):
                           "v => { document.querySelector('.ant-badge-count').hidden = v }", hidden)
             until(lambda: desk.state()["unread"] == int(not hidden))
         assert desk.state()["status"] == "human" and not desk.state()["draft"]
+        # Same login, three independent pages. Opening a second copy must not
+        # let another reply engine take the same buyer.
+        def state(n):
+            return ok(c.get(desk.url, params={"slot": n}))
+
+        def change(n, action, **data):
+            return desk.post(action, state(n), slot=n, **data)
+
+        for n in (2, 3):
+            assert ok(change(n, "open"))["slot"] == n
+            duplicate = change(n, "watch")
+            assert duplicate.status_code == 409 and "示例买家" not in duplicate.text
+            c.portal.call(window.pages[n].evaluate, """name => {
+                document.querySelector('aside div div').innerText = name
+                document.querySelector('[class*=text1]').innerText = name
+            }""", "模拟顾客" + str(n))
+            assert ok(change(n, "watch"))["status"] == "watching"
+            assert ok(change(n, "auto"))["status"] == "auto"
+        assert served == [login.INBOX] * 3
+        for n, text in [(2, "材质呢"), (3, "可以便宜吗")]:
+            c.portal.call(window.pages[n].evaluate, "text => window.appendMessage('buyer', text)", text)
+        until(lambda: state(2)["sent"] == state(3)["sent"] == 1)
+        assert c.portal.call(window.pages[2].evaluate, "sent") == ["纯棉材质。"]
+        assert "96.00" in c.portal.call(window.pages[3].evaluate, "sent[0]")
+        assert "可以便宜吗" not in str(state(2)) and "材质呢" not in str(state(3))
+        assert sent() == ["纯棉材质。", "纯棉材质。"]
+        assert all(row["status"] == "human" for row in ok(change(1, "takeover_all"))["slots"])
         assert ok(desk.post("stop"))["status"] == "idle"
         assert sent() == ["纯棉材质。", "纯棉材质。"]
         assert desk.personal("disconnect")["status"] == "closed"

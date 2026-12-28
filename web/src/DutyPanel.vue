@@ -5,13 +5,14 @@ import type {Account,Product} from './assist'
 import {privateInquiry,templates} from './advice'
 import {money} from './model'
 import {ask,request,state,success,timestamp} from './store'
-import {deliveryInput,deliveryStates,editRule,readPolicy,type DutyStatus,type Session,type Trial} from './duty'
+import {deliveryInput,deliveryStates,editKeywords,editRule,readKeywords,readPolicy,sharedRevision,
+  type DutyStatus,type Session,type Trial} from './duty'
 
 const props=defineProps<{account:Account; products:Product[]; paused:boolean; active:boolean}>()
 defineEmits<{edit:[]}>()
 const data=shallowRef<DutyStatus>()
 const selection=ref(''), loading=ref(false), loadError=ref(''), feedback=ref('')
-const operation=ref<'save'|'preview'|'handoff'|''>('')
+const operation=ref<'save'|'preview'|'handoff'|'shared'|''>('')
 const items=computed(()=>props.products.filter(p=>p.account_id===props.account.id))
 const product=computed(()=>items.value.find(p=>p.id===selection.value)??items.value[0])
 const rule=computed(()=>data.value?.rules.find(r=>r.product_id===product.value?.id))
@@ -22,6 +23,12 @@ const source=computed(()=>JSON.stringify([props.account.id,props.account.version
   product.value?.version,rule.value?.revision??0,!!rule.value?.stale]))
 const dirty=computed(()=>!!content.value||JSON.stringify(form.value)!==savedForm.value)
 const stale=computed(()=>!!loadedSource.value&&source.value!==loadedSource.value)
+const library=computed(()=>data.value?.shared)
+const sharedWords=ref(editKeywords()),sharedError=ref(''),loadedShared=ref(''),savedShared=ref('')
+const sharedSource=computed(()=>JSON.stringify([props.account.id,props.account.version,
+  library.value?.revision,library.value?.stale]))
+const sharedDirty=computed(()=>JSON.stringify(sharedWords.value)!==savedShared.value)
+const sharedConflict=computed(()=>!!loadedShared.value&&loadedShared.value!==sharedSource.value)
 const blocked=computed(()=>props.paused?'处理已暂停':props.account.blocked?'店铺已暂停':props.account.expired?'档案已到期':'')
 const unavailable=computed(()=>!!blocked.value||!!loadError.value||!data.value||!product.value||stale.value)
 const skuValid=computed(()=>!form.value.sku.trim()
@@ -54,6 +61,12 @@ function restore(){
   qty.value=1
   feedback.value=''
 }
+function restoreShared(){
+  sharedWords.value=editKeywords(library.value?.keywords)
+  loadedShared.value=sharedSource.value
+  savedShared.value=JSON.stringify(sharedWords.value)
+  sharedError.value=''
+}
 function description(id:string){
   const item=items.value.find(p=>p.id===id)
   return item?item.name+' · '+item.variant:'规格尾号 '+id.slice(-6)
@@ -70,6 +83,7 @@ async function load(){
     if(!mounted||sequence!==fetchSequence)return
     data.value=status
     loadError.value=''
+    if(!loadedShared.value||(!sharedDirty.value&&sharedConflict.value))restoreShared()
     if(!loadedSource.value||(!dirty.value&&stale.value))restore()
   }catch(e){
     if(mounted&&sequence===fetchSequence)loadError.value=problem(e)
@@ -83,7 +97,7 @@ function refresh(){
 watch([()=>props.active,()=>props.account.version,()=>state.value.serial,()=>Math.floor(timestamp.value/15000)],refresh,{immediate:true})
 watch(()=>product.value?.id,restore)
 watch([()=>form.value.keywords,()=>form.value.model,()=>form.value.steps,()=>form.value.welcome,qty],clearHistory,{deep:true,flush:'sync'})
-watch([blocked,source],()=>{question.value='';clearHistory()},{flush:'sync'})
+watch([blocked,source,sharedSource],()=>{question.value='';clearHistory()},{flush:'sync'})
 watch(()=>props.active,active=>{if(!active)content.value=''})
 onMounted(()=>window.addEventListener('pagehide',clearPrivate))
 onBeforeUnmount(()=>{
@@ -109,6 +123,33 @@ defineExpose({chooseProduct})
 function identity(p:Product){
   return {account_id:props.account.id,account_version:props.account.version,product_id:p.id,version:p.version}
 }
+async function saveShared(){
+  const saved=library.value
+  if(!saved||operation.value||loading.value||blocked.value||loadError.value||sharedConflict.value)return
+  operation.value='shared'
+  sharedError.value=''
+  const base=sharedSource.value
+  try{
+    const keywords=readKeywords(sharedWords.value)
+    if(!saved.stale&&JSON.stringify(keywords)===JSON.stringify(saved.keywords)){
+      restoreShared()
+      return
+    }
+    const body={account_id:props.account.id,account_version:props.account.version,revision:saved.revision,keywords}
+    const title=keywords.length?'保存 '+keywords.length+' 条通用关键词？':'清空本档案的通用关键词？'
+    if(!await ask('将应用到「'+props.account.name+'」的全部规格。本档案的实时监听会停止，外部自动回复需逐个规格重新启用。自动交付设置保持不变。',
+      title,keywords.length?'确认保存':'确认清空'))return
+    if(!mounted||!props.active||blocked.value||base!==sharedSource.value)return
+    await request('/duty/shared',body)
+    if(!mounted)return
+    loadedShared.value=''
+    clearHistory()
+    success(keywords.length?'已保存通用关键词':'已清空通用关键词')
+    await load()
+  }catch(e){
+    if(mounted&&base===sharedSource.value)sharedError.value=problem(e)
+  }finally{operation.value=''}
+}
 async function save(){
   const p=product.value, status=data.value
   if(!p||!status||operation.value||unavailable.value)return
@@ -122,12 +163,14 @@ async function save(){
       throw new Error('当前接入条件不满足，请关闭对应开关后保存')
     }
     const body={
-      ...identity(p),revision:rule.value?.revision??0,sku:form.value.sku.trim(),
+      ...identity(p),revision:rule.value?.revision??0,sku:form.value.sku.trim(),shared_revision:sharedRevision(library.value),
       enabled,auto_delivery,policy:readPolicy(form.value),...deliveryInput(p.delivery,content.value),
     }
     if(enabled||auto_delivery){
       const actions=[enabled?'回复买家':'',auto_delivery?'交付商品':''].filter(Boolean).join('、')
-      if(!await ask('保存后，同机接入程序可按此规则'+actions+'。请核对档案、规格代号和规则。',description(p.id)+' · 确认启用？','确认保存'))return
+      const shared=enabled&&library.value&&!library.value.stale&&library.value.keywords.length
+        ?'回复还会使用已保存的 '+library.value.keywords.length+' 条通用关键词。':''
+      if(!await ask('保存后，同机接入程序可按此规则'+actions+'。'+shared+'请核对档案、规格代号和规则。',description(p.id)+' · 确认启用？','确认保存'))return
     }
     if(!mounted||!props.active||unavailable.value||revision!==source.value)return
     await request('/duty/rules',body)
@@ -149,7 +192,7 @@ async function send(){
   trialError.value=''
   try{
     const result=await request<Trial>('/duty/preview',{
-      ...identity(p),qty:qty.value,policy:readPolicy(form.value),
+      ...identity(p),qty:qty.value,policy:readPolicy(form.value),shared_revision:sharedRevision(library.value),
       messages:[...history.value.map(turn=>turn.question),text],
       prior:last.value?.history??null,
     })
@@ -210,6 +253,50 @@ async function handoff(session:Session){
     <div v-if="loadError" role="alert" class="warning">{{loadError}} 请刷新状态后重试。</div>
     <div v-else-if="!data" role="status" class="hint">正在读取值守配置…</div>
     <div v-if="blocked" class="warning" role="status">{{blocked}}，暂时不能试聊或更改值守配置。</div>
+    <details v-if="library" class="card shared">
+      <summary data-testid="duty-shared-toggle">
+        <strong>档案通用关键词</strong>
+        <span class="chip" :class="library.stale||sharedDirty||sharedConflict?'amber':'muted'">
+          {{sharedConflict?'版本已变化':library.stale?'待重新确认':sharedDirty?'未保存':library.keywords.length+' 条'}}
+        </span>
+        <small>适用于「{{account.name}}」的全部规格</small>
+      </summary>
+      <form class="stack compact" autocomplete="off" @submit.prevent="saveShared">
+        <div v-if="sharedConflict" class="warning" role="alert">
+          档案或通用关键词已变更。请先核对最新版本。
+          <button type="button" class="text" :disabled="!!operation||loading" @click="restoreShared">放弃草稿并载入</button>
+        </div>
+        <div v-else-if="library.stale" class="warning" role="status">
+          档案信息已变化，以下通用关键词已停用。请核对后重新保存。
+        </div>
+        <fieldset class="stack compact" :disabled="!!operation||!!blocked||!!loadError||sharedConflict">
+          <div class="row spread wrap">
+            <small class="fill">普通咨询先查规格关键词，再查通用关键词。每组优先匹配最长词，回复留空则静默。最多 20 条。</small>
+            <button type="button" class="text" data-testid="duty-shared-add" :disabled="sharedWords.length>=20"
+              @click="sharedWords.push({word:'',reply:''})"><Plus/>添加通用关键词</button>
+          </div>
+          <div class="keywords">
+            <div v-for="(k,i) in sharedWords" :key="i" class="keyword">
+              <input v-model="k.word" :data-testid="'duty-shared-word-'+i" :aria-label="'通用关键词 '+(i+1)"
+                maxlength="40" placeholder="例如 说明书">
+              <textarea v-model="k.reply" :data-testid="'duty-shared-reply-'+i" :aria-label="'通用回复 '+(i+1)"
+                maxlength="500" rows="1" placeholder="公开说明，留空则静默"/>
+              <button type="button" class="icon" :data-testid="'duty-shared-remove-'+i" :aria-label="'删除通用关键词 '+(i+1)"
+                @click="sharedWords.splice(i,1)"><Trash2/></button>
+            </div>
+          </div>
+          <small>只按关键词直接匹配。请勿填写联系方式、价格、交易或交付承诺。</small>
+          <div class="row wrap spread">
+            <small class="fill">保存改动会停止本档案的实时监听和外部自动回复，自动交付设置保持不变。</small>
+            <button v-if="sharedDirty" class="text" type="button" @click="restoreShared">撤销修改</button>
+            <button class="btn primary" data-testid="duty-shared-save" :disabled="loading||(!sharedDirty&&!library.stale)">
+              {{operation==='shared'?'保存中…':library.stale?'核对并重新保存':'保存通用关键词'}}
+            </button>
+          </div>
+        </fieldset>
+        <div v-if="sharedError" role="alert" class="warning" data-testid="duty-shared-error">{{sharedError}}</div>
+      </form>
+    </details>
     <div v-if="data&&!product" class="card empty">
       <PackageCheck/>先在个人卖家助手中添加并保存一个商品规格。
       <button class="text" @click="$emit('edit')">去添加规格</button>
@@ -241,7 +328,7 @@ async function handoff(session:Session){
                 <button type="button" class="text" data-testid="duty-add-keyword" :disabled="form.keywords.length>=20"
                   @click="form.keywords.push({word:'',reply:''})"><Plus/>添加关键词</button>
               </div>
-              <small>每个规格最多 20 条，普通咨询优先匹配最长关键词。关键词回复留空则静默。</small>
+              <small>规格关键词优先于通用关键词。每个规格最多 20 条，回复留空则静默。</small>
               <small>回复和兜底仅填公开说明，请勿填写联系方式、价格、交易或交付承诺。</small>
             </div>
             <div class="keywords">
@@ -293,7 +380,7 @@ async function handoff(session:Session){
         <div class="stack compact">
           <section class="card trial">
             <div class="section-title">
-              <div><h2 class="row"><MessageSquareText/>本地试聊</h2><small>按当前表单试聊，无需保存，不会外发。</small></div>
+              <div><h2 class="row"><MessageSquareText/>本地试聊</h2><small>使用当前规格表单和已生效的通用关键词，不会外发。</small></div>
               <button class="text" :disabled="!!operation" data-testid="duty-reset" @click="clearHistory();question=''"><RotateCcw/>重置</button>
             </div>
             <div ref="log" class="transcript" role="log" aria-label="试聊记录" data-testid="duty-history">
@@ -368,6 +455,11 @@ async function handoff(session:Session){
 .links{display:flex;align-items:center;flex-wrap:wrap;gap:10px 26px;margin-top:12px}
 .links>div{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
 .links code{font-size:12px;color:#486765}
+.shared summary{padding:14px 20px;cursor:pointer;color:var(--ink);font-size:15px;overflow-wrap:anywhere}
+.shared summary .chip{margin-left:8px;vertical-align:middle}
+.shared summary small{display:inline;margin-left:12px}
+.shared form{padding:0 20px 18px}
+.shared small.fill{flex-basis:220px}
 .pick{align-items:end;gap:12px 20px}
 .pick .fill{max-width:475px;flex-basis:220px}
 .facts,.pick button{padding-bottom:5px}
@@ -402,6 +494,9 @@ async function handoff(session:Session){
 }
 @media(max-width:540px){
   .pick .fill{flex-basis:100%}
+  .shared summary{padding:14px}
+  .shared summary small{display:block;margin:5px 0 0}
+  .shared form{padding:0 14px 14px}
   .top,.trial .section-title,.compose{padding:14px}
   .keyword{grid-template-columns:minmax(0,1fr) 34px}
   .keyword textarea{grid-column:1/-1;grid-row:2;min-height:56px}

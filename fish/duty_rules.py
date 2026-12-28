@@ -2,7 +2,7 @@
 import re
 from typing import Annotated
 
-from pydantic import AfterValidator, Field, field_validator
+from pydantic import AfterValidator, Field, PrivateAttr, field_validator
 
 from . import advice, assist
 
@@ -55,18 +55,24 @@ class Keyword(assist.Payload):
         return word
 
 
+def _unique_words(keywords):
+    if len({_key(k.word) for k in keywords}) != len(keywords):
+        raise ValueError("关键词归一化后不能重复。")
+    return keywords
+
+
+KeywordList = Annotated[list[Keyword], Field(max_length=20), AfterValidator(_unique_words)]
+
+
 class Policy(assist.Payload):
-    keywords: list[Keyword] = Field(default_factory=list, max_length=20)
+    keywords: KeywordList = Field(default_factory=list)
     welcome: Reply = ""
     steps: list[assist.Price] = Field(default_factory=list, max_length=6)
     model: str = Field(default="", max_length=80, pattern=r"^[A-Za-z0-9._:/-]*$")
 
-    @field_validator("keywords")
-    @classmethod
-    def unique_words(cls, keywords):
-        if len({_key(k.word) for k in keywords}) != len(keywords):
-            raise ValueError("关键词归一化后不能重复。")
-        return keywords
+    # The account's reviewed library is attached at read time only. Old policy
+    # payloads cannot inject it or accidentally persist a copy on a product.
+    _shared: list[Keyword] = PrivateAttr(default_factory=list)
 
 
 _MORE_BARGAIN = re.compile(r"太贵|贵了|降点|能降|少些|低点|刀吗|可刀|折扣|打个折")
@@ -160,12 +166,13 @@ def decide(product: dict, policy: Policy, text: str, qty: int, history: dict | N
     if check["intent"] == "价格咨询" or bargain:
         return _price(product, policy.steps, clean, qty, state, offers, bargain)
 
-    match = max((k for k in policy.keywords if _key(k.word) in clean),
-                key=lambda k: len(_key(k.word)), default=None)
-    if match:
-        if match.reply:
-            return _result(state, "reply", "关键词", "匹配最长关键词。", match.reply)
-        return _result(state, "silent", "关键词", "关键词已配置为静默。")
+    for intent, keywords in (("关键词", policy.keywords), ("通用关键词", policy._shared)):
+        match = max((k for k in keywords if _key(k.word) in clean),
+                    key=lambda k: len(_key(k.word)), default=None)
+        if match:
+            if match.reply:
+                return _result(state, "reply", intent, "匹配最长关键词。", match.reply)
+            return _result(state, "silent", intent, "关键词已配置为静默。")
     if check["intent"] == "交付咨询":
         return _result(state, "reply", "交付咨询", "按当前规格的交付方式说明。", check["reply"])
     if policy.welcome:

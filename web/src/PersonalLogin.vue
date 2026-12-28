@@ -44,7 +44,7 @@ onBeforeUnmount(()=>window.removeEventListener('focus',checkOnFocus))
         </p>
         <p v-if="blocked&&state?.status!=='unavailable'">当前档案已暂停或过期，暂时无法登录或打开消息。</p>
         <p v-if="issue" class="issue">{{issue}}</p>
-        <small>登录后点「打开消息」，在官网选择一个会话。监听和自动回复需分别开启。关闭专用窗口后需重新扫码。</small>
+        <small>点「打开消息」进入标签 1，在官网选择一个会话。其他会话在下方分别打开。监听和自动回复需分别开启。关闭专用窗口后需重新扫码。</small>
         <small>本机用官网显示的本人昵称和头像生成核对码，无法唯一识别平台账号。改名或更换头像后可能需重新关联。</small>
       </div>
     </div>
@@ -57,7 +57,7 @@ onBeforeUnmount(()=>window.removeEventListener('focus',checkOnFocus))
         <button v-if="actions.confirm" class="btn primary" data-testid="personal-confirm"
           :disabled="!!busy||blocked" @click="act('confirm')"><Check/>核对无误，确认关联</button>
         <button v-if="actions.messages" class="btn primary" data-testid="personal-messages"
-          :disabled="!!busy||blocked" @click="act('messages')"><MessagesSquare/>打开消息</button>
+          :disabled="!!busy||blocked" title="打开第一个官网消息标签" @click="act('messages')"><MessagesSquare/>打开消息</button>
         <button v-if="actions.disconnect" class="btn" data-testid="personal-disconnect"
           :disabled="!!busy" @click="act('disconnect')"><Unplug/>断开连接</button>
         <button v-if="actions.forget" class="text unbind" data-testid="personal-forget" :disabled="!!busy" @click="act('forget')">解除关联</button>

@@ -118,9 +118,13 @@ async def open_browser():
 class Session:
     def __init__(self, engine, browser, page):
         self.engine, self.browser, self.page = engine, browser, page
-        self.inbox = None
+        self.inboxes = {}
         self.visited = False
         self.last_check = 0
+
+    @property
+    def inbox(self):
+        return self.inboxes.get(1)
 
     async def observe(self, *, fresh=False):
         page = self.page
@@ -179,14 +183,25 @@ class Session:
         digest = hashlib.sha256((nick + "\0" + avatar_path).encode()).hexdigest()
         return "identified", "profile:" + digest, nick
 
-    async def messages(self):
-        if (self.inbox is None or self.inbox.is_closed() or not _official(self.inbox.url)
-                or urlsplit(self.inbox.url).path.rstrip("/") != "/im"):
-            self.inbox = await self.page.context.new_page()
-            await self.inbox.goto(INBOX, wait_until="domcontentloaded", timeout=15000)
-        if not _official(self.inbox.url) or urlsplit(self.inbox.url).path.rstrip("/") != "/im":
-            raise RuntimeError("Official inbox unavailable")
-        await self.inbox.bring_to_front()
+    async def messages(self, slot=1):
+        if type(slot) is not int or slot not in (1, 2, 3):
+            raise ValueError("Unknown inbox slot")
+        page = self.inboxes.get(slot)
+        # Never navigate a tab containing an existing conversation or draft.
+        if (page is None or page.is_closed() or not _official(page.url)
+                or urlsplit(page.url).path.rstrip("/") != "/im"):
+            page = await self.page.context.new_page()
+            try:
+                await page.goto(INBOX, wait_until="domcontentloaded", timeout=15000)
+                if not _official(page.url) or urlsplit(page.url).path.rstrip("/") != "/im":
+                    raise RuntimeError("Official inbox unavailable")
+            except BaseException:
+                with suppress(Exception):
+                    await page.close()
+                raise
+            self.inboxes[slot] = page
+        await page.bring_to_front()
+        return page
 
     async def close(self):
         try:

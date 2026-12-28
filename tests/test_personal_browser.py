@@ -115,6 +115,24 @@ async def check_browser(executable):
         assert window.inbox.url == login.INBOX and page.url == login.PROFILE
         await window.messages()
         assert len(context.pages) == 2
+        assert requests.count(login.INBOX) == 1
+        first, second, third = window.inbox, await window.messages(2), await window.messages(3)
+        assert len(context.pages) == 4 and len({first, second, third}) == 3
+        await second.evaluate("""() => {
+            const draft = document.createElement('textarea')
+            draft.value = '未发出的演练草稿'
+            document.body.append(draft)
+        }""")
+        count = len(requests)
+        assert await window.messages(2) is second and await window.messages() is first
+        assert await second.input_value("textarea") == "未发出的演练草稿"
+        assert len(requests) == count
+        await third.close()
+        assert await window.messages(3) is not third
+        assert len(context.pages) == 4 and window.inbox is first
+        assert await second.input_value("textarea") == "未发出的演练草稿"
+        with pytest.raises(ValueError):
+            await window.messages(4)
         document = header("登录", "")
         await page.reload()
         assert (await window.observe())[0] == "expired"
@@ -131,5 +149,5 @@ async def check_browser(executable):
         assert (await window.observe())[0] == "verify"
         await page.close()
         assert (await window.observe())[0] == "closed"
-        assert requests.count(login.INBOX) == 1
+        assert requests.count(login.INBOX) == 4  # Three distinct tabs plus the closed tab's replacement.
         await browser.close()

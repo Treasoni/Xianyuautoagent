@@ -1,5 +1,33 @@
 import {describe,expect,it} from 'vitest'
-import {deliveryInput,editRule,readPolicy,type Rule} from './duty'
+import {deliveryInput,editKeywords,editRule,readKeywords,readPolicy,sharedRevision,type Rule} from './duty'
+
+describe('档案通用关键词',()=>{
+  const shared={revision:3,stale:false,keywords:[{word:'尺码',reply:'请看详情。'},{word:'试用',reply:''}]}
+  it('独立编辑，不将通用库写入规格策略，留空回复保持静默',()=>{
+    const draft=editKeywords(shared.keywords)
+    draft[0].word='  尺寸  '
+    draft[1].reply='  '
+    draft.push({word:' ',reply:''})
+    expect(readKeywords(draft)).toEqual([{word:'尺寸',reply:'请看详情。'},{word:'试用',reply:''}])
+    expect(shared.keywords[0].word).toBe('尺码')
+    expect(readPolicy(editRule()).keywords).toEqual([])
+    expect(readKeywords(editKeywords([]))).toEqual([])
+    expect(readKeywords([])).toEqual([])
+  })
+  it('只确认生效的通用库版本，清空后的版本仍参与并发校验',()=>{
+    expect(sharedRevision()).toBe(0)
+    expect(sharedRevision({...shared,stale:true})).toBe(0)
+    expect(sharedRevision(shared)).toBe(3)
+    expect(sharedRevision({...shared,keywords:[],revision:4})).toBe(4)
+  })
+  it('拒绝全角重复、无关键词、过长和超量条目',()=>{
+    expect(()=>readKeywords([{word:'a b',reply:''},{word:'ＡＢ',reply:''}])).toThrow('重复')
+    expect(()=>readKeywords([{word:'',reply:'示例'}])).toThrow('关键词')
+    expect(()=>readKeywords([{word:'长'.repeat(41),reply:''}])).toThrow('40')
+    expect(()=>readKeywords([{word:'示例',reply:'长'.repeat(501)}])).toThrow('500')
+    expect(()=>readKeywords(Array.from({length:21},(_,i)=>({word:String(i),reply:''})))).toThrow('20')
+  })
+})
 
 describe('自动值守规则',()=>{
   const source:Rule={

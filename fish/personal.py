@@ -75,15 +75,27 @@ class Window:
     task: asyncio.Task | None = None
     wake: asyncio.Event = field(default_factory=asyncio.Event)
     command: str = ""
+    command_slot: int = 1
     reply: asyncio.Future | None = None
-    inbox: object | None = None
-    live: object | None = None
+    inboxes: dict = field(default_factory=dict)
+    watches: dict = field(default_factory=dict)
+    takeover_epoch: int = 0
+
+    def page(self, slot):
+        page = self.inboxes.get(slot)
+        if page is not None and getattr(page, "is_closed", lambda: False)():
+            self.inboxes.pop(slot)
+            if slot in self.watches:
+                self.watches[slot].lose("官网消息标签页已关闭，请重新打开并核对会话。")
+            return None
+        return page
 
     def clear_inbox(self):
-        if self.live:
-            self.live.stop()
-            self.live = None
-        self.inbox = None
+        self.takeover_epoch += 1
+        for watch in self.watches.values():
+            watch.stop()
+        self.watches.clear()
+        self.inboxes.clear()
 
     def check(self, conn):
         now = time.monotonic()
@@ -148,16 +160,21 @@ class Window:
         if command == "verify":
             return nickname
 
-    async def request(self, command):
-        if command == "verify" and self.command == "messages":
+    async def request(self, command, slot=1):
+        # All three inboxes share the owner's profile tab. Each queued command
+        # must get its own fresh check, even if the previous caller was cancelled.
+        while self.reply is not None:
             await asyncio.shield(self.reply)
         required = "confirm" if command == "confirm" else "connected"
         if self.status != required or self.command:
             db.problem("登录状态已变化或正在核对，请稍后刷新。", 409)
-        self.command = command
+        self.command, self.command_slot = command, slot
         self.reply = asyncio.get_running_loop().create_future()
         self.wake.set()
-        return await asyncio.shield(self.reply)
+        result = await asyncio.shield(self.reply)
+        if result is False:
+            db.problem("无法打开这个消息标签页，请检查官网后重试。", 409)
+        return result
 
     def respond(self, nickname=None):
         if self.reply and not self.reply.done():
@@ -195,13 +212,23 @@ class Manager:
                 window.validate()
                 nickname = await window.inspect(browser, command, fresh=bool(command))
                 if command == "messages":
-                    await asyncio.wait_for(browser.messages(), 30)
+                    slot = window.command_slot
+                    try:
+                        opening = browser.messages() if slot == 1 else browser.messages(slot)
+                        page = await asyncio.wait_for(opening, 30)
+                        if page is None and slot == 1:
+                            page = getattr(browser, "inbox", None)
+                    except Exception:
+                        # A tab navigation failure is isolated to this slot.
+                        if slot in window.watches:
+                            window.watches[slot].lose()
+                        window.respond(False)
+                        continue
                     window.validate()
                     await window.inspect(browser, command, fresh=True)
-                    page = getattr(browser, "inbox", None)
-                    if window.live and page is not window.inbox:
-                        window.live.lose("官网消息窗口已变化，请选中会话后重新监听。")
-                    window.inbox = page
+                    if slot in window.watches and page is not window.page(slot):
+                        window.watches[slot].lose("官网消息窗口已变化，请选中会话后重新监听。")
+                    window.inboxes[slot] = page
                 if command:
                     window.respond(nickname)
                 del nickname

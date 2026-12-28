@@ -76,6 +76,14 @@ def _ambiguous_bid(clean):
     return bool(_MODEL_NUMBER.search(before) or not (_BID_PREFIX.search(before) or _BID_SUFFIX.match(after)))
 
 
+def risky_question(text):
+    if not safe_text(text):
+        return True
+    joined = _joined(text)
+    return bool(_TRADE.search(joined) or duty_rules._RISK.search(joined) or advice._ORDER.search(joined)
+                or _ambiguous_bid(duty_rules._key(text)))
+
+
 def _quote_label(text):
     # Screen the seller's labels separately from the trusted price template.
     # Preserve ordinary model numbers and sizes such as A15 or 42号.
@@ -119,13 +127,9 @@ def decide(product: dict, policy: duty_rules.Policy, text: str, qty: int,
     if history:
         state.update(history)
     review = duty_rules._result(state, "handoff", "风险核对", "请人工核实消息和商品说明。")
-    if not safe_text(text) or any(not safe_text(product[k]) for k in ("name", "variant")):
+    if risky_question(text) or any(not safe_text(product[k]) for k in ("name", "variant")):
         return review
     clean = duty_rules._key(text)
-    joined = _joined(text)
-    if (_TRADE.search(joined) or duty_rules._RISK.search(joined) or advice._ORDER.search(joined)
-            or _ambiguous_bid(clean)):
-        return review
     repeat = advice._REPEAT.fullmatch(clean) or _REPEAT.fullmatch(clean)
     result = duty_rules.decide(product, policy, "再说一次" if repeat else text, qty, state)
     if result["action"] == "handoff" and result["intent"] not in ("未匹配", "咨询待核对"):
@@ -134,7 +138,7 @@ def decide(product: dict, policy: duty_rules.Policy, text: str, qty: int,
         return review
     if result["reply"] and not safe_text(result["reply"]):
         return review
-    if result["intent"] in ("关键词", "欢迎语") and result["reply"] and not _public(result["reply"]):
+    if result["intent"] in ("关键词", "通用关键词", "欢迎语") and result["reply"] and not _public(result["reply"]):
         return review
 
     if result["intent"] not in ("未匹配", "欢迎语"):
@@ -152,6 +156,9 @@ def decide(product: dict, policy: duty_rules.Policy, text: str, qty: int,
             return result if result["intent"] == "价格咨询" else review
         delivery = advice._DELIVERY[product["delivery"]][0]
         allowed = [reply for _, reply in _options(policy, faq) if reply]
+        # A confirmed public shop reply can be repeated without exposing the
+        # shared keyword library to semantic matching.
+        allowed.extend(k.reply for k in policy._shared if k.reply and _public(k.reply))
         allowed.extend((faq, delivery))
         if last in allowed:
             return duty_rules._result(state, "reply", "复述上文", "复述已核准的上一条说明。", last)

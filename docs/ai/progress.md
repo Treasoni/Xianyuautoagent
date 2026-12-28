@@ -40,6 +40,8 @@ T-19 完成 development P5。v0.7.0 Windows 本地候选版在「个人卖家助
 
 T-20 复核 v0.7.0 候选版的隐私和提交范围。main 同步仅包含 46 个项目文本文件，使用 GitHub 隐私邮箱。便携目录、安装压缩包、源码压缩包和本机测试产物均留在本地。未创建标签或发布版本。
 
+T-21 完成 development P5。参照 [xianyu-auto-reply 的规则和接管流程](../live.md)独立实现 v0.8.0 本地候选版。个人档案支持最多 3 个会话，加入通用关键词、发前等待、最近处理记录、全部接管与恢复仅拟稿。未提交、推送或发版。
+
 ## 正在进行
 
 参见[任务表](tasks.md)。交接时关联任务编号与实际改动。
@@ -118,11 +120,17 @@ T-19 已运行 `python scripts/source-package.py`、`pwsh -File scripts/package.
 
 T-20 运行 `git check-ignore`、`git diff --cached --check`、`detect-secrets scan --no-verify --all-files`、`actionlint .github/workflows/windows-release.yml` 和 `python .ai/agent.py check --offline`。离线比对源码包的 117 个文件、Windows 包的 286 个条目、解压目录的 275 个文件和 1661 个内嵌模块，核对文档、前端和驱动来源。命中项为合成测试样例与上游驱动中的内嵌片段，未发现真实个人数据或凭据。本次沿用 T-19 功能测试结果，未再次登录真实账号或发送消息。
 
+T-21 运行 `python .ai/agent.py verify --run development T-21`，后端 576 项、前端 96 项、类型和生产构建、打包检查及桌面和窄屏浏览器回归均通过。使用断网网页和模拟会话验证三标签并发、同买家拦截、咨询和报价隔离、规则变更取消建议、退款转人工、恢复拟稿与全部接管。第一次界面回归中测试替身打开空白会话错误地增加了版本，已按实际协议修正并复验。Windows 沙箱内的回环测试阻塞后，在获批的本地临时环境重测通过。
+
+T-21 运行 `python scripts/source-package.py`、`pwsh -File scripts/package.ps1 -Versioned -SkipWebBuild`、`python scripts/browser-test.py --zip dist/v0.8.0/Yuban-Windows-x64.zip` 及本机临时脚本 `python build/t21_upgrade.py`。新版解压运行和从 v0.7.0 升级通过，保留登录、档案、商品、规则和暂停状态，三个会话默认未监听。已执行 `actionlint`、`git diff --check` 和本地隐私检查，119 个源码包文件及 286 个便携包条目通过，未发现账号凭据或私人文件。保留既有测试客户端弃用和可选时区、数据库驱动打包警告。本次未联网登录真实账号，未测试实际消息投递。
+
 ## 当前问题
 
 已在本机 Chrome 验证个人扫码和本人资料识别。容器实测、第二台 Windows 机器、真实消息与交易、外部模型和 24 小时连续运行未验证。详见[已知问题](issues.md)。
 
 ## 下一步
+
+T-21 在双方同意的测试会话里先确认单标签只拟稿，再验证同账号不同标签是否同步收到新咨询。需另获真实发送授权后核对发送、回显和接管。若出现重复或遗漏，先全部接管并断开，回官网核对。回退时停服、另存数据，使用独立目录的 v0.7.0 和升级前私人备份。
 
 T-20 后续如需发布，按发布流程单独核对目标提交、版本、安装包和校验文件。真实会话验证范围仍见 T-19。
 

@@ -1,8 +1,9 @@
 import type {Product} from './assist'
 import {toCents} from './model'
 
-type Keyword = {word:string; reply:string}
+export type Keyword = {word:string; reply:string}
 type Policy = {keywords:Keyword[]; welcome:string; steps:number[]; model?:string}
+export type Shared = {revision:number; stale:boolean; keywords:Keyword[]}
 export interface Rule {
   product_id:string
   revision:number
@@ -29,6 +30,7 @@ export interface DutyStatus {
   env:string
   delivery_ready:boolean
   delivery_env:string
+  shared:Shared
   rules:Rule[]
   sessions:Session[]
   deliveries:{id:string; product_id:string; status:keyof typeof deliveryStates; qty:number; reason:string}[]
@@ -42,14 +44,20 @@ export interface Trial {
   history:{rounds:number; total:number|null; welcome_sent:boolean}
 }
 
+export function editKeywords(words:Keyword[]=[]) {
+  return words.length?words.map(({word,reply})=>({word,reply})):[{word:'',reply:''}]
+}
+
+export function sharedRevision(library?:Shared) {
+  return library&&!library.stale?library.revision:0
+}
+
 export function editRule(rule?:Rule) {
   return {
     sku:rule?.sku??'',
     enabled:!!rule?.enabled&&!rule.stale,
     auto_delivery:!!rule?.auto_delivery&&!rule.stale,
-    keywords:rule?.policy.keywords.length
-      ? rule.policy.keywords.map(({word,reply})=>({word,reply}))
-      : [{word:'',reply:''}],
+    keywords:editKeywords(rule?.policy.keywords),
     welcome:rule?.policy.welcome??'',
     model:rule?.policy.model??'',
     steps:rule?.policy.steps.map(step=>step/100).join(', ')??'',
@@ -57,15 +65,21 @@ export function editRule(rule?:Rule) {
 }
 type Form=ReturnType<typeof editRule>
 
-export function readPolicy(form:Form):Policy {
-  const keywords=form.keywords
+export function readKeywords(words:Keyword[]) {
+  const keywords=words
     .map(({word,reply})=>({word:word.trim(),reply:reply.trim()}))
     .filter(({word,reply})=>word||reply)
-  if(keywords.length>20)throw new Error('每个规格最多设置 20 个关键词')
+  if(keywords.length>20)throw new Error('每组最多设置 20 个关键词')
   if(keywords.some(k=>!k.word||k.word.length>40))throw new Error('请为每条回复填写 1 到 40 字的关键词')
   const normalized=keywords.map(k=>k.word.normalize('NFKC').toLowerCase().replace(/\s+/gu,''))
-  if(new Set(normalized).size!==keywords.length)throw new Error('同一规格的关键词不能重复')
-  if(keywords.some(k=>k.reply.length>500)||form.welcome.trim().length>500)throw new Error('每条回复最多 500 字')
+  if(new Set(normalized).size!==keywords.length)throw new Error('同一组的关键词不能重复')
+  if(keywords.some(k=>k.reply.length>500))throw new Error('每条回复最多 500 字')
+  return keywords
+}
+
+export function readPolicy(form:Form):Policy {
+  const keywords=readKeywords(form.keywords)
+  if(form.welcome.trim().length>500)throw new Error('每条回复最多 500 字')
   const input=form.steps.trim()
   const parts=input?input.split(/[,，]/):[]
   if(parts.length>6)throw new Error('每个规格最多设置 6 轮让价')

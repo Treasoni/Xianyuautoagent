@@ -1,10 +1,27 @@
 """Read one explicitly selected official web chat. No private IM calls or login data."""
 import asyncio
+import hmac
 import secrets
+import unicodedata
 from contextlib import suppress
 from urllib.parse import urlsplit
 
 from .personal_browser import NICK, _official
+
+_SESSION_KEY = secrets.token_bytes(32)
+_HINTS = {
+    "pick": "请在对应官网标签左侧选择一条普通买家聊天，等待右侧出现输入框。",
+    "history": "请等待聊天记录加载，滚到最新一条。空会话暂时无法监听。",
+    "editor": "没有找到可用的文字输入框和发送按钮，请核对官网会话或改用手动处理。",
+    "unstable": "会话还在更新，请等待消息加载稳定后重新监听。",
+    "layout": "无法核对买家、聊天标题或页面布局。请检查是否有重名会话或官网验证提示。",
+}
+
+
+class LayoutError(RuntimeError):
+    def __init__(self, reason):
+        self.hint = _HINTS.get(reason, _HINTS["layout"])
+        super().__init__(self.hint)
 
 
 class Reader:
@@ -13,6 +30,7 @@ class Reader:
         self.nickname = nickname
         self.handle = None
         self.thread = secrets.token_hex(16)
+        self.peer_key = ""
 
     def check(self):
         url = self.page.url
@@ -21,6 +39,7 @@ class Reader:
             raise RuntimeError("Inbox unavailable")
 
     async def close(self):
+        self.peer_key = ""
         if self.handle is not None:
             handle, self.handle = self.handle, None
             with suppress(Exception):
@@ -31,12 +50,25 @@ class Reader:
     async def snapshot(self):
         self.check()
         if self.handle is None:
-            self.handle = await self.page.evaluate_handle(_BIND, [NICK, self.nickname])
-            initial = await self.handle.evaluate("r => r.read()")
-            await asyncio.sleep(.45)
-            stable = await self.handle.evaluate("r => r.read()")
+            try:
+                self.handle = await self.page.evaluate_handle(_BIND, [NICK, self.nickname])
+                initial = await self.handle.evaluate("r => r.read()")
+                await asyncio.sleep(.45)
+                stable = await self.handle.evaluate("r => r.read()")
+                # An ambiguous alias blocks a second slot, never authorizes a send.
+                alias = await self.handle.evaluate("r => r.alias()")
+                key = unicodedata.normalize("NFKC", alias).strip().casefold()
+                if not key:
+                    raise ValueError
+                self.peer_key = hmac.digest(_SESSION_KEY, key.encode(), "sha256").hex()
+            except Exception:
+                reason = "layout"
+                with suppress(Exception):
+                    self.check()
+                    reason = await self.page.evaluate(_DIAGNOSE)
+                raise LayoutError(reason) from None
             if stable["events"] != initial["events"]:
-                raise RuntimeError("Waiting for a stable conversation")
+                raise LayoutError("unstable")
             stable["busy"] |= initial["busy"]
             self.check()
             return {"thread": self.thread, **stable}
@@ -73,6 +105,19 @@ class Reader:
         finally:
             with suppress(Exception):
                 await handle.evaluate("r => r.cancel()")
+
+
+_DIAGNOSE = r"""() => {
+    const present = selector => [...document.querySelectorAll(selector)].some(n => n.getClientRects().length)
+    if (!present('[class*="conversation-item-active--"]')) return 'pick'
+    if (!present('textarea:not([disabled]):not([readonly])') || !present('[class*="sendbox-bottom"] button'))
+        return 'editor'
+    const list = document.querySelector('#message-list-scrollable')
+    const last = list?.querySelectorAll('li.ant-list-item')
+    if (!last?.length || last[last.length-1].getBoundingClientRect().bottom > list.getBoundingClientRect().bottom + 4)
+        return 'history'
+    return 'layout'
+}"""
 
 
 _BIND = r"""([ownerSelector, nickname]) => {
@@ -212,5 +257,6 @@ _BIND = r"""([ownerSelector, nickname]) => {
         input.addEventListener(name,e => {if (e.isTrusted) typing = true},
             {capture:true, signal:listeners.signal})
     }
-    return {read, prepare, submit, cancel, close: () => listeners.abort()}
+    return {read, prepare, submit, cancel, alias: () => { validate(); return name },
+        close: () => listeners.abort()}
 }"""

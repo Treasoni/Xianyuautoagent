@@ -170,6 +170,115 @@ def test_requires_local_confirmed_window_open_inbox_and_current_rule(d):
     assert not d.page.sent
 
 
+def delayed(d, seconds):
+    d.save()
+    d.personal("messages")
+    started = ok(d.post("watch", delay_seconds=seconds))
+    assert started["delay_seconds"] == seconds
+    assert 0 < started["remaining_seconds"] <= live.LIFETIME
+    return ok(d.post("auto"))
+
+
+def test_automatic_delay_and_bounded_private_receipts(d):
+    delayed(d, 1)
+    start = time.monotonic()
+    d.page.add("麻烦介绍材质")
+    pending = d.wait("wait_seconds")
+    assert not d.page.sent and pending["received"] == 1 and pending["sent"] == 0
+    assert pending["records"][0]["event"] == "等待发送"
+    receipt = d.wait("sent", 1)
+    assert time.monotonic() - start >= 1
+    assert receipt["received"] == 1 and not receipt["wait_seconds"]
+    assert receipt["records"][0]["event"] == "网页回显"
+    assert d.page.sent == ["纯棉材质。"]
+    assert ok(d.post("takeover"))["status"] == "human"
+    for _ in range(35):
+        d.page.add("不断发送的咨询")
+        d.wait("received", _+2)
+    records = d.state()["records"]
+    assert len(records) == 30 and records[0]["at"] >= records[-1]["at"]
+    for state in (receipt, pending, d.state()):
+        assert all(text not in str(state["records"]) for text in
+                   ("麻烦介绍材质", "纯棉材质", "不断发送的咨询", NAME, THREAD, state["token"]))
+    assert not ok(d.post("stop"))["records"]
+
+
+def test_auto_does_not_send_obsolete_proposal_during_grace_period(d):
+    delayed(d, 30)
+    d.page.add("材质")
+    d.wait("wait_seconds")
+    d.page.add("我申请退款")
+    stopped = d.wait("status", "human")
+    assert any(entry["event"] == "取消旧建议" for entry in stopped["records"])
+    assert not stopped["draft"] and not stopped["wait_seconds"] and not d.page.attempts
+
+
+def test_shared_keyword_revision_cancels_queued_reply(d):
+    def shared(revision, words):
+        ok(d.c.post("/api/duty/shared", json=dict(account_id=d.account, account_version=1,
+            revision=revision, keywords=words)))
+
+    shared(0, [dict(word="清洁", reply="建议用软布擦拭。"),
+               dict(word="这款材质", reply="以商品说明为准。")])
+    d.save()
+    d.personal("messages")
+    ok(d.post("watch", delay_seconds=30))
+    d.page.add("这款材质")
+    assert d.wait("draft")["draft"] == "纯棉材质。"
+    assert ok(d.post("auto"))["status"] == "auto"
+    d.page.add("如何清洁")
+    delayed_state = d.wait("wait_seconds")
+    assert delayed_state["draft"] == "建议用软布擦拭。"
+    assert "通用关键词" in str(delayed_state["records"])
+    shared(1, [])
+    assert d.wait("status", "lost")["wait_seconds"] == 0
+    assert not d.page.attempts
+
+
+def test_confirmed_shared_answer_may_be_repeated_in_same_watch(d):
+    ok(d.c.post("/api/duty/shared", json=dict(account_id=d.account, account_version=1, revision=0,
+        keywords=[dict(word="清洁", reply="建议用软布擦拭。")])))
+    d.start(auto=True)
+    d.page.add("怎么清洁")
+    d.wait("sent", 1)
+    d.page.add("再说一遍")
+    d.wait("sent", 2)
+    assert d.page.sent == ["建议用软布擦拭。"] * 2
+    assert "复述上文" in str(d.state()["records"])
+
+
+def test_resume_drafts_only_no_replay_after_interruption(d):
+    delayed(d, 30)
+    assert d.post("resume").status_code == 409
+    d.page.add("材质")
+    before = d.wait("wait_seconds")
+    assert ok(d.post("takeover"))["wait_seconds"] == 0
+    d.page.add("人工处理时的新问题")
+    d.wait("received", 2)
+    assert d.post("resume", before).status_code == 409
+    d.page.busy = True
+    d.wait("busy", True)
+    assert d.post("resume").status_code == 409
+    d.page.busy = False
+    d.wait("busy", False)
+    state = ok(d.post("resume"))
+    assert state["status"] == "watching" and not state["draft"]
+    d.page.add("什么材质")
+    draft = d.wait("draft")
+    assert draft["draft"] == "纯棉材质。" and draft["wait_seconds"] == 0 and not d.page.attempts
+    assert ok(d.post("send", draft))["sent"] == 1
+
+
+def test_delay_must_be_explicit_integer_and_watch_only(d):
+    d.save()
+    d.personal("messages")
+    for value in (-1, 31, False, "10", 0.5):
+        assert d.post("watch", delay_seconds=value).status_code == 422
+    state = ok(d.post("watch"))
+    assert state["delay_seconds"] == 0
+    assert d.post("auto", delay_seconds=5).status_code == 422
+
+
 def test_baseline_and_draft_never_replayed_when_enabling_auto(d):
     d.page.add("历史咨询")
     state = d.start()

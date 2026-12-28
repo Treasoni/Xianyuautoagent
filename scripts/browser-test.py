@@ -305,35 +305,52 @@ def check_live_panel(page, press, confirm, fit, capture):
     owner = dict(status="connected", bound=True, session="b"*32, identity="演***乙", hint="测试窗口")
     idle = dict(status="idle", token="", rev=0, hint="请在官网选择会话", product_id="", qty=1,
                 thread="", messages=[], draft="", busy=False, unread=0, can_auto=False)
-    state = dict(idle)
+    idle.update(records=[], delay_seconds=0, wait_seconds=0, received=0, sent=0, remaining_seconds=0)
+    tabs = {i: dict(idle, slot=i, opened=i == 1) for i in (1, 2, 3)}
     calls = []
 
     def respond(route):
         req = route.request
+        data = req.post_data_json if req.method == "POST" else {}
+        number = data["slot"] if data else int(httpx.URL(req.url).params.get("slot", "1"))
+        state = tabs[number]
         if req.method == "POST":
             action = req.url.rsplit("/", 1)[-1]
-            data = req.post_data_json
             assert data["session"] == owner["session"] and data["token"] == state["token"]
             assert data["rev"] == state["rev"]
             calls.append(action)
-            state["rev"] += 1
-            if action == "watch":
-                assert data["qty"] == 1 and data["version"] == 1
-                state.update(status="watching", token="c"*32, product_id=data["product_id"],
-                             thread="abc01234", hint="已为最新咨询拟稿，请核对后发送。", unread=2,
+            if action not in ("open", "takeover_all"):
+                state["rev"] += 1
+            if action == "open":
+                state.update(opened=True, hint="已打开官网消息标签。")
+            elif action == "watch":
+                assert state["opened"] and data["qty"] == 1 and data["version"] == 1
+                assert data["delay_seconds"] == (8 if number == 1 else 0)
+                state.update(status="watching", token=str(number)*32, product_id=data["product_id"],
+                             thread=f"abc0123{number}", hint="已为最新咨询拟稿，请核对后发送。", unread=2,
+                             delay_seconds=data["delay_seconds"], received=1, remaining_seconds=1780,
+                             records=[dict(at=int(time.time()),event="生成建议",detail="关键词")],
                              messages=[dict(role="buyer", text="这款是什么材质？")],
                              draft="面料是棉布。", can_auto=True)
             elif action == "send":
                 state["messages"].append(dict(role="seller", text=state["draft"]))
-                state.update(hint="官网已显示本次回复。", draft="")
+                state.update(hint="官网已显示本次回复。", draft="", sent=1)
             elif action == "stop":
                 state.update(idle)
             elif action == "takeover":
-                state.update(status="human", hint="已由人工接管。")
+                state.update(status="human", hint="已由人工接管。", draft="", wait_seconds=0)
+            elif action == "takeover_all":
+                for tab in tabs.values():
+                    if tab["status"] in ("watching","auto"):
+                        tab.update(status="human", hint="已由人工接管。", draft="", wait_seconds=0,
+                                   rev=tab["rev"]+1)
+            elif action == "resume":
+                state.update(status="watching", hint="只为后续消息拟稿。")
             else:
                 assert action == "auto"
-                state.update(status="auto", hint="仅自动回复此后收到的新咨询。")
-        route.fulfill(json=state)
+                state.update(status="auto", hint="仅自动回复此后收到的新咨询。", wait_seconds=state["delay_seconds"])
+        fields = ("slot","status","opened","thread","product_id","qty","busy","received","sent")
+        route.fulfill(json=dict(state, slots=[{k: s[k] for k in fields} for s in tabs.values()]))
 
     page.route(personal, lambda r: r.fulfill(json=owner))
     page.route(live, respond)
@@ -343,9 +360,15 @@ def check_live_panel(page, press, confirm, fit, capture):
         ui("live-qty").fill("0")
         expect(ui("live-watch")).to_be_disabled()
         ui("live-qty").fill("1")
+        ui("live-delay").fill("31")
+        expect(ui("live-watch")).to_be_disabled()
+        ui("live-delay").fill("8")
         press(ui("live-watch"))
         confirm("开始监听")
         expect(ui("live-draft")).to_have_text("面料是棉布。")
+        press(ui("live-records-toggle"))
+        expect(ui("live-records")).to_contain_text("关键词")
+        expect(ui("live-stats")).to_contain_text("8 秒")
         fit()
         capture("live")
         press(ui("live-send"))
@@ -358,12 +381,33 @@ def check_live_panel(page, press, confirm, fit, capture):
         press(ui("live-auto"))
         confirm("开启自动回复")
         expect(ui("live-status")).to_have_text("自动回复中")
+        expect(ui("live-countdown")).to_be_visible()
+        press(ui("live-slot-2"))
+        expect(ui("live-status")).to_have_text("未监听")
+        expect(ui("live-reminder")).to_be_visible()
+        expect(ui("live-watch")).to_be_disabled()
+        press(ui("live-open"))
+        press(ui("live-watch"))
+        confirm("开始监听")
+        expect(ui("live-draft")).to_be_visible()
+        fit()
+        capture("multi-live")
+        press(ui("live-takeover-all"))
+        expect(ui("live-status")).to_have_text("已转人工")
+        expect(ui("live-reminder")).to_have_count(0)
+        press(ui("live-stop"))
+        expect(ui("live-status")).to_have_text("未监听")
+        press(ui("live-slot-1"))
+        expect(ui("live-status")).to_have_text("已转人工")
+        press(ui("live-resume"))
+        expect(ui("live-status")).to_have_text("监听拟稿中")
         fit()
         press(ui("live-takeover"))
         expect(ui("live-status")).to_have_text("已转人工")
         press(ui("live-stop"))
         expect(ui("live-status")).to_have_text("未监听")
-        assert calls == ["watch", "send", "auto", "takeover", "stop"]
+        assert calls == ["watch", "send", "auto", "open", "watch", "takeover_all", "stop",
+                         "resume", "takeover", "stop"]
     finally:
         page.unroute(personal)
         page.unroute(live, respond)
@@ -396,6 +440,15 @@ def check_assistant(page, tag, press, fit, tmp):
     press(ui('duty-open'))
     expect(ui('duty-enabled')).to_be_disabled()
     expect(ui('duty-auto-delivery')).to_be_disabled()
+    press(ui('duty-shared-toggle'))
+    ui('duty-shared-word-0').fill('清洁')
+    ui('duty-shared-reply-0').fill('建议用软布擦拭。')
+    press(ui('duty-shared-save'))
+    confirm('确认保存')
+    expect(page.locator('.success-toast').last).to_contain_text('已保存通用关键词')
+    fit()
+    capture('shared')
+    press(ui('duty-shared-toggle'))
     ui('duty-word-0').fill('材质')
     ui('duty-reply-0').fill('面料是棉布。')
     ui('duty-welcome').fill('您好，想了解哪一款？')
@@ -407,6 +460,7 @@ def check_assistant(page, tag, press, fit, tmp):
         ui('duty-input').fill(question)
         press(ui('duty-send'))
         expect(ui('duty-result')).to_contain_text(answer)
+    trial('如何清洁？','建议用软布擦拭。')
     trial('什么材质？','面料是棉布。')
     trial('可以优惠吗？','102.00')
     trial('再便宜点','97.00')

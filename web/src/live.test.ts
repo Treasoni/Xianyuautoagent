@@ -21,6 +21,16 @@ const active:LiveState={...watching,status:'auto',rev:5}
 const human:LiveState={...watching,status:'human',rev:6}
 const lost:LiveState={...idle,status:'lost',token:'watch',rev:7}
 const target={account_version:2,session:'login',token:'watch',rev:4}
+type Slot=1|2|3
+function multi(slot:Slot,selected:LiveState,background:Partial<Record<Slot,LiveState>>={},opened=true):LiveState{
+  const slots=([1,2,3] as const).map(id=>{
+    const current=id===slot?selected:background[id]??idle
+    const {status,thread,product_id,qty,busy}=current
+    return {slot:id,status,thread,product_id,qty,busy,opened:id===slot?opened:!!background[id],
+      received:current.received??0,sent:current.sent??0}
+  })
+  return {records:[],received:0,sent:0,delay_seconds:0,wait_seconds:0,remaining_seconds:0,...selected,slot,slots}
+}
 const scopes:ReturnType<typeof effectScope>[]=[]
 function deferred<T>(){
   let resolve!:(value:T)=>void
@@ -199,6 +209,139 @@ describe('实时客服',()=>{
     await vi.advanceTimersByTimeAsync(0)
     expect(panel.state.value).toEqual(idle)
     expect(api.request.mock.calls.some(([path])=>path.endsWith('/auto'))).toBe(false)
+    panel.scope.stop()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe('同档案多个官网会话',()=>{
+  it('打开对应的官网标签后才可监听，延迟只随监听请求发送',async()=>{
+    const panel=await load(multi(1,idle,{},false))
+    expect(api.request).toHaveBeenLastCalledWith('/live/a?slot=1')
+    expect(panel.can.value).toMatchObject({open:true,watch:false})
+    api.request.mockResolvedValueOnce(multi(1,idle))
+    await panel.act('open')
+    expect(api.request).toHaveBeenLastCalledWith('/live/a/open',{...target,slot:1,token:'',rev:0})
+    expect(panel.delay.value).toBe('0')
+    for(const value of ['','-1','31','3.5','1e1']){
+      panel.delay.value=value
+      expect(panel.can.value.watch).toBe(false)
+    }
+    panel.delay.value='30'
+    api.request.mockResolvedValueOnce(multi(1,{...watching,delay_seconds:30}))
+    await panel.act('watch')
+    expect(api.request).toHaveBeenLastCalledWith('/live/a/watch',{
+      ...target,slot:1,token:'',rev:0,product_id:'bag',version:3,qty:1,delay_seconds:30})
+    expect(api.ask.mock.calls[0][0]).toContain('30 秒')
+    api.request.mockResolvedValueOnce(multi(1,{...active,delay_seconds:30}))
+    await panel.act('auto')
+    expect(api.request).toHaveBeenLastCalledWith('/live/a/auto',{...target,slot:1})
+    expect(api.ask.mock.calls[1][0]).toContain('重新拟稿和计时')
+  })
+  it('三个会话的规格、数量和延迟相互独立，不把上个会话的令牌发给新会话',async()=>{
+    const panel=await load(multi(1,idle))
+    api.request.mockResolvedValueOnce({rules:[rule,{...rule,product_id:'blue'}]})
+    panel.props.products.push({...product,id:'blue',variant:'另一规格'})
+    await vi.advanceTimersByTimeAsync(0)
+    panel.selected.value='blue'
+    panel.qty.value='8'
+    panel.delay.value='9'
+    api.request.mockResolvedValueOnce(multi(2,proposal))
+    panel.switchSlot(2)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.request).toHaveBeenLastCalledWith('/live/a?slot=2')
+    expect(panel.selected.value).toBe('bag')
+    expect(panel.qty.value).toBe('1')
+    expect(panel.delay.value).toBe('0')
+    api.request.mockResolvedValueOnce(multi(3,idle))
+    panel.switchSlot(3)
+    expect(panel.state.value).toBeUndefined()
+    expect(panel.target.value).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(0)
+    api.request.mockResolvedValueOnce(multi(3,watching))
+    await panel.act('watch')
+    expect(api.request).toHaveBeenLastCalledWith('/live/a/watch',{
+      ...target,slot:3,token:'',rev:0,product_id:'bag',version:3,qty:1,delay_seconds:0})
+    api.request.mockResolvedValueOnce(multi(1,idle))
+    panel.switchSlot(1)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(panel.selected.value).toBe('blue')
+    expect(panel.qty.value).toBe('8')
+    expect(panel.delay.value).toBe('9')
+  })
+  it('切换标签立即丢弃未确认草稿和迟到回包，不会自动发送',async()=>{
+    const panel=await load(multi(1,proposal))
+    const answer=deferred<boolean>(), late=deferred<LiveState>()
+    api.ask.mockReturnValueOnce(answer.promise)
+    const send=panel.act('send')
+    api.request.mockReturnValueOnce(late.promise).mockResolvedValueOnce(multi(3,human))
+    panel.switchSlot(2)
+    panel.switchSlot(3)
+    late.resolve(multi(2,active))
+    answer.resolve(true)
+    await send
+    await vi.advanceTimersByTimeAsync(0)
+    expect(panel.state.value).toMatchObject({slot:3,status:'human'})
+    expect(autoReplies.size).toBe(0)
+    expect(api.request.mock.calls.some(([path])=>path.endsWith('/send'))).toBe(false)
+  })
+  it('切到空标签仍提示其他会话自动回复，退回错误标签内容时保持提醒和全部接管入口',async()=>{
+    const panel=await load(multi(1,active))
+    api.request.mockResolvedValueOnce(multi(2,idle,{1:active}))
+    panel.switchSlot(2)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(autoReplies.has('a')).toBe(true)
+    expect(panel.can.value.takeover_all).toBe(true)
+    api.request.mockResolvedValueOnce(multi(3,proposal))
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(panel.readError.value).toBeTruthy()
+    expect(panel.state.value).toBeUndefined()
+    expect(autoReplies.has('a')).toBe(true)
+    api.request.mockResolvedValueOnce(multi(2,idle,{1:human}))
+    await panel.act('takeover_all')
+    expect(api.request).toHaveBeenLastCalledWith('/live/a/takeover_all',{...target,slot:2,rev:0,token:''})
+    expect(autoReplies.size).toBe(0)
+  })
+  it('全部接管可优先取消尚未完成的监听，迟到响应不会再启用',async()=>{
+    const panel=await load(multi(1,idle))
+    const reply=deferred<LiveState>()
+    api.request.mockReturnValueOnce(reply.promise).mockResolvedValueOnce(multi(1,idle))
+    const action=panel.act('watch')
+    await vi.advanceTimersByTimeAsync(0)
+    await panel.act('takeover_all')
+    reply.resolve(multi(1,watching))
+    await action
+    expect(api.request).toHaveBeenLastCalledWith('/live/a/takeover_all',{...target,slot:1,rev:0,token:''})
+    expect(panel.state.value?.status).toBe('idle')
+  })
+  it('人工接管后可回到仅拟稿，不重新启用发送，也不影响其他会话',async()=>{
+    const panel=await load(multi(1,{...human,can_auto:false,busy:true},{2:active}))
+    expect(panel.can.value.resume).toBe(false)
+    api.request.mockResolvedValueOnce(multi(1,{...human,can_auto:false},{2:active}))
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(panel.can.value.resume).toBe(true)
+    api.request.mockResolvedValueOnce(multi(1,{...watching,can_auto:false},{2:active}))
+    await panel.act('resume')
+    expect(api.request).toHaveBeenLastCalledWith('/live/a/resume',{...target,rev:6,slot:1})
+    expect(panel.state.value?.status).toBe('watching')
+    expect(autoReplies.has('a')).toBe(true)
+    expect(api.ask).not.toHaveBeenCalled()
+  })
+  it('倒计时仅展示，服务端新建议重置等待，接管后清除倒计时和轮询外的时钟',async()=>{
+    const delayed={...active,received:4,sent:2,remaining_seconds:80,delay_seconds:5,wait_seconds:3}
+    const panel=await load(multi(1,delayed))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(panel.countdown.value).toBe(2)
+    expect(panel.remaining.value).toBe(79)
+    expect(panel.slots.value[0]).toMatchObject({sent:2,received:4})
+    api.request.mockResolvedValueOnce(multi(1,{...delayed,wait_seconds:5,received:5,rev:6}))
+    await vi.advanceTimersByTimeAsync(500)
+    expect(panel.countdown.value).toBe(5)
+    expect(api.request.mock.calls.every(([path])=>!path.endsWith('/send'))).toBe(true)
+    api.request.mockResolvedValueOnce(multi(1,{...human,rev:7}))
+    await panel.act('takeover')
+    expect(panel.countdown.value).toBe(0)
+    expect(vi.getTimerCount()).toBe(1)
     panel.scope.stop()
     expect(vi.getTimerCount()).toBe(0)
   })

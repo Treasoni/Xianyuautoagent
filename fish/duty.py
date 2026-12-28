@@ -15,12 +15,16 @@ import time
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Request
-from pydantic import Field
+from pydantic import Field, TypeAdapter
 
-from . import assist, db, duty_match, duty_rules, duty_stock, readonly
+from . import assist, db, duty_match, duty_rules, duty_stock, live_reply, readonly
 
 router = APIRouter()
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS duty_shared (
+    account_id TEXT PRIMARY KEY NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    account_version INTEGER NOT NULL, revision INTEGER NOT NULL, keywords TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS duty_rules (
     product_id TEXT PRIMARY KEY REFERENCES products(id) ON DELETE CASCADE,
     account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -50,6 +54,8 @@ END;
 Ref = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,96}$")]
 Sku = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,48}$")]
 Question = Annotated[str, Field(min_length=1, max_length=500)]
+Revision = Annotated[int, Field(ge=0, le=2**53 - 1)]
+_KEYWORDS = TypeAdapter(duty_rules.KeywordList)
 SESSION_SECONDS = 30 * 60
 
 
@@ -95,8 +101,14 @@ def authenticate(request: Request):
     return False
 
 
+class Shared(readonly.Profile):
+    revision: Revision
+    keywords: duty_rules.KeywordList
+
+
 class Rule(readonly.Item):
-    revision: int = Field(ge=0, le=2**53 - 1)
+    revision: Revision
+    shared_revision: Revision | None = None
     sku: str = Field(pattern=r"^[a-zA-Z0-9_-]{0,48}$")
     enabled: bool
     auto_delivery: bool
@@ -113,6 +125,7 @@ class Prior(assist.Payload):
 
 class Preview(readonly.Item):
     policy: duty_rules.Policy
+    shared_revision: Revision | None = None
     qty: int = Field(ge=1, le=100)
     messages: list[Question] = Field(min_length=1, max_length=20)
     prior: Prior | None = None
@@ -124,10 +137,56 @@ class Handoff(readonly.Profile):
     human: bool
 
 
+def shared_keywords(conn, account_id, account_version) -> tuple[int, list[duty_rules.Keyword]]:
+    row = db.one(conn, """SELECT s.revision,s.keywords FROM duty_shared s
+        JOIN accounts a ON a.id=s.account_id AND a.version=s.account_version
+        WHERE s.account_id=? AND s.account_version=?""", (account_id, account_version))
+    return (row["revision"], _KEYWORDS.validate_json(row["keywords"])) if row else (0, [])
+
+
+def _reviewed(conn, data, *, enable=False):
+    revision, keywords = shared_keywords(conn, data.account_id, data.account_version)
+    if ((data.shared_revision is not None and data.shared_revision != revision)
+            or (enable and keywords and data.shared_revision is None)):
+        db.problem("通用关键词已变化，请刷新并核对后重试。", 409)
+    return revision, keywords
+
+
+@router.post("/duty/shared")
+def save_shared(data: Shared):
+    for keyword in data.keywords:
+        if not live_reply.safe_text(keyword.word) or (keyword.reply and not live_reply._public(keyword.reply)):
+            db.problem("通用关键词只可填写公开内容，请移除隐私信息、价格和交易承诺。", 422)
+    contents = _KEYWORDS.dump_json(data.keywords).decode()
+    with assist._tx(write=True) as conn:
+        readonly._target(conn, data)
+        old = db.one(conn, "SELECT * FROM duty_shared WHERE account_id=?", (data.account_id,))
+        if data.revision != (old["revision"] if old else 0):
+            db.problem("通用关键词已更新，请刷新后重新核对。", 409)
+        if (not old and not data.keywords) or (old and old["account_version"] == data.account_version
+                                               and old["keywords"] == contents):
+            return {"ok": True}
+        # Keep the revision even after clearing the list so a stale tab cannot
+        # silently overwrite a newer library. Delivery permissions are separate.
+        conn.execute("""INSERT INTO duty_shared(account_id,account_version,revision,keywords)
+                     VALUES (?,?,?,?) ON CONFLICT(account_id) DO UPDATE SET
+                     account_version=excluded.account_version, revision=excluded.revision,
+                     keywords=excluded.keywords""", (data.account_id, data.account_version,
+                     data.revision + 1, contents))
+        conn.execute("""UPDATE duty_rules SET enabled=0,revision=revision+1
+                     WHERE account_id=? AND enabled=1""", (data.account_id,))
+    return {"ok": True}
+
+
 @router.get("/duty/{account_id}")
 def overview(account_id: assist.Id):
     with assist._tx() as conn:
         account = assist._get_account(conn, account_id)
+        saved = db.one(conn, "SELECT * FROM duty_shared WHERE account_id=?", (account_id,))
+        shared = dict(revision=0, keywords=[], stale=False)
+        if saved:
+            shared.update(revision=saved["revision"], keywords=json.loads(saved["keywords"]),
+                          stale=saved["account_version"] != account["version"])
         rules = db.rows(conn, """SELECT r.product_id,r.sku,r.revision,r.enabled,r.auto_delivery,r.policy,
                          (r.account_version<>? OR r.version<>p.version) AS stale
                          FROM duty_rules r JOIN products p ON p.id=r.product_id WHERE r.account_id=?""",
@@ -145,7 +204,7 @@ def overview(account_id: assist.Id):
                 session[flag] = bool(session[flag])
         return dict(ready=bool(_credential(account_id, False)), env=_env(account_id, False),
                     delivery_ready=bool(_credential(account_id, True)), delivery_env=_env(account_id, True),
-                    rules=rules, sessions=sessions, deliveries=duty_stock.recent(conn, account_id))
+                    shared=shared, rules=rules, sessions=sessions, deliveries=duty_stock.recent(conn, account_id))
 
 
 @router.post("/duty/rules")
@@ -153,6 +212,7 @@ def save_rule(data: Rule):
     _check_model(data.policy)
     with assist._tx(write=True) as conn:
         account, product = readonly._target(conn, data)
+        _reviewed(conn, data, enable=data.enabled)
         old = db.one(conn, "SELECT revision,sku FROM duty_rules WHERE product_id=?", (data.product_id,))
         if data.revision != (old["revision"] if old else 0):
             db.problem("规则已更新，请刷新后再保存。", 409)
@@ -183,6 +243,9 @@ def _check_model(policy):
 
 
 def _decide(product, policy, text, qty, history):
+    if policy._shared and live_reply.risky_question(text):
+        return duty_rules._result(history or dict(rounds=0, total=None, welcome_sent=False),
+                                  "handoff", "风险核对", "请人工核实消息和商品说明。")
     result = duty_rules.decide(product, policy, text, qty, history)
     # Only ambiguous, otherwise safe enquiries reach a model. It can never set
     # a price, compose output text, unmute a keyword or trigger a delivery.
@@ -201,6 +264,7 @@ def preview(data: Preview):
     _check_model(data.policy)
     with assist._tx() as conn:
         _, product = readonly._target(conn, data)
+        revision, data.policy._shared = _reviewed(conn, data)
     # Client-supplied history is used exclusively for stateless previews.
     history = data.prior.model_dump() if data.prior else None
     messages = data.messages[-1:] if history else data.messages
@@ -214,6 +278,8 @@ def preview(data: Preview):
             history = result["history"]
     with assist._tx() as conn:
         readonly._target(conn, data)
+        if shared_keywords(conn, data.account_id, data.account_version)[0] != revision:
+            db.problem("通用关键词已更新，请重置试聊。", 409)
     return result
 
 
@@ -293,6 +359,7 @@ def message(account_id: assist.Id, data: Message):
     event = _key(account_id, data.thread, data.event_id)
     with assist._tx() as conn:
         rule, product, session = _resolve(conn, account_id, data)
+        revision, shared = shared_keywords(conn, account_id, rule["account_version"])
         if previous := _duplicate(conn, event):
             return previous
         now = int(time.time())
@@ -306,9 +373,12 @@ def message(account_id: assist.Id, data: Message):
         result = dict(action="handoff", reason="会话已由人工接管。")
     else:
         policy = duty_rules.Policy.model_validate_json(rule["policy"])
+        policy._shared = shared
         result = _decide(product, policy, data.text, data.qty, history)
     with assist._tx(write=True) as conn:
         _, _, current = _resolve(conn, account_id, data)
+        if shared_keywords(conn, account_id, rule["account_version"])[0] != revision:
+            db.problem("通用关键词已更新，请重新核对消息。", 409)
         if previous := _duplicate(conn, event):
             return previous
         if current != session or _history(current, data, int(time.time())) != history:

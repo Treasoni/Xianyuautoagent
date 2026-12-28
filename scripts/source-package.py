@@ -18,6 +18,7 @@ ENTRY = (
     'docs/login.md fish/personal.py fish/personal_browser.py '
     'docs/live.md fish/live.py fish/live_reply.py fish/live_page.py '
     'tests/test_live.py tests/test_live_reply.py tests/test_live_page.py tests/test_live_flow.py '
+    'tests/test_live_slots.py tests/test_shared_keywords.py '
     'web/src/LiveInbox.vue web/src/live.ts web/src/live.test.ts '
     'tests/test_personal_login.py tests/test_personal_browser.py tests/test_package.py '
     'web/src/PersonalLogin.vue web/src/personal.ts web/src/personal.test.ts '

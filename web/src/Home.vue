@@ -20,7 +20,7 @@ const shops=computed(()=>state.value.shops.filter(s=>!shop.value||s.id===shop.va
   <section class="hero">
     <div><div class="eyebrow">{{today.toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'})}}</div>
     <h1>今天从哪里开始？</h1>
-    <p>扫码登录闲鱼官网，选择一个会话。<br>核对建议后发送，或单独开启本会话自动回复。</p>
+    <p>扫码登录后，最多同时接待 3 位买家。<br>分会话核对建议、开启自动回复或接管。</p>
     <button class="btn lime" data-testid="start-assist" @click="go('assist')"><MessageSquareText/>个人卖家助手<ArrowRight/></button></div>
     <img src="/sea.svg" alt="">
   </section>

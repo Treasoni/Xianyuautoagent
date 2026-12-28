@@ -92,6 +92,34 @@ async def exercise(executable):
             return reader, frame['thread'], frame['events'][-1]['id']
 
         r, thread, last = await start()
+        assert r.peer_key and '示例买家' not in r.peer_key
+        second = await context.new_page()
+        await second.goto(login.INBOX)
+        duplicate = live_page.Reader(second, "演示甲")
+        assert (await duplicate.snapshot())["thread"] != thread
+        assert duplicate.peer_key == r.peer_key
+        await duplicate.close()
+        assert not duplicate.peer_key
+        await second.evaluate("""() => {
+            document.querySelector('aside div div').innerText = '另一位'
+            document.querySelector('[class*=text1]').innerText = '另一位'
+        }""")
+        other_buyer = live_page.Reader(second, "演示甲")
+        assert '另一位' not in str(await other_buyer.snapshot())
+        assert other_buyer.peer_key != r.peer_key
+        await other_buyer.close()
+        for remove, prompt in [
+            ('[class*=conversation-item-active]', "左侧"),
+            ('textarea', "输入框"),
+            ('li', "聊天记录"),
+        ]:
+            await second.reload()
+            await second.locator(remove).first.evaluate('el => el.remove()')
+            missing = live_page.Reader(second, "演示甲")
+            with pytest.raises(live_page.LayoutError, match=prompt):
+                await missing.snapshot()
+            await missing.close()
+        await second.close()
         with pytest.raises(refused):
             await live_page.Reader(page, "其他账号").snapshot()
         await page.evaluate("appendMessage('buyer','早先的咨询')")

@@ -27,7 +27,7 @@ const {busy:changing,run:change}=useTask()
 function emergency(){
   change(async()=>{
     const pause=!state.value.paused
-    if(!pause && !await ask('恢复本地建议和模拟操作。已取消的请求不会重放，值守规则、模型和通知需手动启用，服务商查询需重新核验。','确认已核对在途任务？','恢复本地处理'))return
+    if(!pause && !await ask('恢复本地建议和模拟操作。已取消的请求不会重放。闲鱼网页登录需重新扫码，值守规则、模型和通知需手动启用，服务商查询需重新核验。','确认已核对在途任务？','恢复本地处理'))return
     await write('/assist/pause',{paused:pause},pause?'已暂停处理，模型和外发通知已停用':'本地处理已恢复')
   })
 }
@@ -42,7 +42,7 @@ const connect=async()=>{failed.value='';try{await boot()}catch(e){failed.value=(
 onMounted(()=>{window.addEventListener('hashchange',attach);media.addEventListener('change',resize);connect()})
 onBeforeUnmount(()=>{window.removeEventListener('hashchange',attach);media.removeEventListener('change',resize);stop()})
 async function logout(){
-  if(!await ask('未保存的表单内容将丢失。','退出当前登录？','退出登录'))return
+  if(!await ask('未保存的表单内容将丢失。本次登录打开的闲鱼专用窗口会关闭，下次需重新扫码。','退出当前登录？','退出登录'))return
   try{await request('/logout',{});stop();go('home')}catch(e){error(e)}
 }
 async function reload(){
@@ -80,11 +80,11 @@ async function reload(){
       <button class="icon mobile" @click="drawer=true" aria-label="打开导航"><Menu/></button>
       <b class="crumb">{{page}}</b>
       <span class="chip blue" v-if="route==='readonly'"><ClipboardList/>只读</span>
-      <span class="chip mint" v-else-if="assistant"><MessageSquareText/>仅本地</span>
+      <span class="chip mint" v-else-if="assistant"><MessageSquareText/>店铺</span>
       <span class="chip amber" v-else><FlaskConical/>模拟环境</span>
       <div class="push row">
         <span class="runtime" v-if="route==='readonly'">逐单核对 · 不改价或发货</span>
-        <span class="runtime" v-else-if="assistant">本地档案 · 未直连闲鱼</span>
+        <span class="runtime" v-else-if="assistant">本地档案 · 官网消息手动发送</span>
         <span class="runtime" v-else>{{state.models.some(m=>m.enabled)?'演练模型已启用':'本地规则'}} · {{state.channels.some(c=>c.enabled)?'通知外发已开启':'通知仅站内'}}</span>
         <span class="link-state" :class="{live:connection==='live'}"><i/>{{connection==='live'?'本机已连接':connection==='loading'?'连接中':'重新连接中'}}</span>
         <label class="picker" v-if="!assistant"><Store/><select aria-label="筛选店铺" v-model="shop"><option value="">全部店铺</option><option v-for="s in state.shops" :key="s.id" :value="s.id">{{s.name}}</option></select><ChevronDown/></label>

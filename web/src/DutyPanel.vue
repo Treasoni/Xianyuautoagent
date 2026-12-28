@@ -185,7 +185,7 @@ async function handoff(session:Session){
       <div class="row wrap spread">
         <div>
           <h2>自动值守</h2>
-          <p>选好规格就能试聊。鱼伴未直连闲鱼，实际收发需要同机运行的授权接入程序。</p>
+          <p>选好规格就能试聊。个人扫码仅登录网页，自动收发仍需同机运行的授权接入程序。</p>
         </div>
         <button class="btn" data-testid="duty-refresh" :disabled="loading||!!operation" @click="refresh">
           <RefreshCw :class="{spin:loading}"/>刷新状态

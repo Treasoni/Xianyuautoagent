@@ -208,6 +208,33 @@ def test_outage_isolation_and_bounded_retries(client, monkeypatch, failure):
     assert DEST not in client.get('/api/audit').text
 
 
+@pytest.mark.parametrize('changed', [False, True])
+def test_restore_waits_for_short_poll_but_never_overwrites_new_data(client, changed):
+    import asyncio
+
+    payload = client.get('/api/backup').content
+    state = client.app.state
+
+    async def start_tick():
+        state.active += 1
+        def finish():
+            try:
+                if changed:
+                    with db.tx() as conn:
+                        db.audit(conn, '', '系统设置', '后台资料已更新')
+            finally:
+                state.active -= 1
+        asyncio.get_running_loop().call_later(.1, finish)
+
+    client.portal.call(start_tick)
+    result = client.post('/api/restore', content=payload)
+    if changed:
+        assert result.status_code == 409 and '数据已变化' in result.json()['detail']
+        assert not client.get('/api/state').json()['frozen']
+    else:
+        assert result.status_code == 200 and result.json()['frozen']
+
+
 def test_restore_transaction_and_freeze(client,tmp_path,monkeypatch):
     monkeypatch.setenv(CHANNEL['target_env'],DEST)
     client.post('/api/channels',json=CHANNEL).raise_for_status()

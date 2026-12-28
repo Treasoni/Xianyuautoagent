@@ -71,10 +71,10 @@ function smallWindow(){
     <div class="row wrap spread">
       <div class="row">
         <span class="tile mint"><MessagesSquare/></span>
-        <div><h2>个人闲鱼</h2><small>在已登录的浏览器里查看消息，自己确认发送</small></div>
+        <div><h2>手动带入咨询</h2><small>粘贴或拖入脱敏咨询。用当前浏览器查看消息时，请先核对登录账号。</small></div>
       </div>
       <div class="row wrap">
-        <a class="btn" href="https://www.goofish.com/im" data-testid="personal-inbox" target="_blank" rel="noopener noreferrer">打开闲鱼消息<ArrowUpRight/></a>
+        <a class="btn" href="https://www.goofish.com/im" data-testid="personal-inbox" target="_blank" rel="noopener noreferrer">当前浏览器看消息<ArrowUpRight/></a>
         <button class="btn primary" v-if="selected" data-testid="personal-open" :disabled="disabled" :aria-expanded="open" @click="open=!open;clear()">{{open?'收起':'带入咨询或商品'}}</button>
         <button class="text mini" @click="smallWindow"><PanelRightOpen/>开小窗</button>
       </div>
@@ -93,11 +93,11 @@ function smallWindow(){
         <button type="button" v-for="p in matches" :key="p.id" class="btn match" data-testid="personal-pick" @click="choose(p)"><Link2/>{{p.name}} · {{p.variant}}</button>
       </div>
     </form>
-    <small v-if="!selected">先在下方添加一个商品规格，再带入咨询。鱼伴不会读取你的浏览器账号。</small>
+    <small v-if="!selected">先在下方添加一个商品规格，再带入咨询。</small>
   </div>
 </template>
 <style scoped>
-.bridge{padding:16px 20px;background:linear-gradient(100deg,#effaf5,#fff 82%);border-color:#c9e9dc}
+.bridge{padding:16px 20px}
 .bridge h2{font-size:16px}
 .bridge form{margin-top:14px;border-top:1px solid #d9e9e3;padding-top:14px;gap:10px}
 .bridge>.row{gap:14px}

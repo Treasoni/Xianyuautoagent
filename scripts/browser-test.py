@@ -24,38 +24,8 @@ SILENT = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 def check_package(archive):
     """Stop the release before extracting or publishing an unexpected file."""
-    docs = {'Yuban/README.md': ROOT/'README.md',
-            'Yuban/QuickStart.txt': ROOT/'docs/assist-guide.md',
-            **{'Yuban/docs/'+f: ROOT/'docs'/f for f in (
-                'assist-guide.md','personal-seller.md','reconcile.md','vault.md','duty.md')}}
-    required = set(docs) | {'Yuban/Yuban.exe', 'Yuban/_internal/web/dist/index.html'}
-    seen = set()
-    for item in archive.infolist():
-        name = item.filename.replace(chr(92), '/')
-        parts = name.lower().rstrip('/').split('/')
-        if (parts[0] != 'yuban' or any(p in ('', '..', '.') or ':' in p for p in parts)
-                or name.lower() in seen):
-            raise ValueError('Unexpected ZIP path or duplicate entry')
-        seen.add(name.lower())
-        if item.is_dir():
-            continue
-        required.discard(name)
-        if name in docs:
-            if archive.read(item).replace(b'\r\n', b'\n') != docs[name].read_bytes().replace(b'\r\n', b'\n'):
-                raise ValueError('Packaged documentation differs from the reviewed source')
-        elif name not in ('Yuban/Yuban.exe', 'Yuban/_internal/certifi/cacert.pem',
-                           'Yuban/_internal/base_library.zip'):
-            if (not name.startswith('Yuban/_internal/')
-                    or any(p.startswith(('.env', '.git')) or p in
-                            ('data', 'logs', 'backups', 'private', 'cookies', 'sessions', 'screenshots',
-                             'browser_profiles', 'user_data', 'secrets', 'tokens', 'exports', 'accounts')
-                           for p in parts)
-                        or re.search(r'\.(?:db|sqlite3?)(?:-.*)?$|\.(?:log|bak|pem|key|pfx|p12|zip|har|csv|yuban|json|session)$',
-                                 parts[-1])):
-                raise ValueError('Unexpected local data or configuration in Windows ZIP')
-    if required or archive.testzip() is not None:
-        raise ValueError('Incomplete or corrupt Windows ZIP')
-    print('Windows ZIP file list and bundled guides checked')
+    from runpy import run_path
+    run_path(str(ROOT/'scripts/build-check.py'))['check_package'](archive)
 
 
 @contextmanager
@@ -280,6 +250,53 @@ def check_vault(page, tag, press, fit, tmp, confirm):
     print(tag,'encrypted backup, wrong passphrase and paused copy passed')
 
 
+def check_login_panel(page, press, confirm, fit):
+    """Exercise the actual UI with a disposable stand-in, never a live login in CI."""
+    ui = page.get_by_test_id
+    expect(ui("personal-login")).to_be_visible()
+    expect(ui("personal-status")).to_have_text(re.compile("未登录|暂不可用"))
+    path = "**/api/personal/**"
+    calls = []
+    sample = dict(status="idle", bound=False, session="", hint="演练窗口", identity="")
+    def respond(route):
+        if route.request.method == "POST":
+            action = route.request.url.rsplit("/", 1)[-1]
+            calls.append(action)
+            assert route.request.post_data_json["session"] == sample["session"]
+            if action == "start":
+                sample.update(status="confirm",session="a"*32,identity="演***甲 · 本机核对码 abcdef")
+            elif action == "confirm":
+                sample.update(status="connected",bound=True)
+            elif action == "disconnect":
+                sample.update(status="closed",session="",identity="")
+            elif action == "forget":
+                sample.update(status="idle",bound=False)
+        route.fulfill(json=sample)
+    page.route(path, respond)
+    try:
+        press(ui("personal-refresh"))
+        expect(ui("personal-login")).to_contain_text("演练窗口")
+        press(ui("personal-start"))
+        confirm("打开官网")
+        expect(ui("personal-login")).to_contain_text("本机核对码")
+        expect(ui("personal-messages")).to_have_count(0)
+        fit()
+        press(ui("personal-confirm"))
+        expect(ui("personal-status")).to_have_text("网页已连接")
+        press(ui("personal-messages"))
+        press(ui("personal-disconnect"))
+        expect(ui("personal-login")).not_to_contain_text("本机核对码")
+        press(ui("personal-forget"))
+        confirm("解除关联")
+        expect(ui("personal-status")).to_have_text("未登录")
+        assert calls == ["start","confirm","messages","disconnect","forget"]
+    finally:
+        page.unroute(path, respond)
+    press(ui("personal-refresh"))
+    expect(ui("personal-login")).not_to_contain_text("演练窗口")
+    fit()
+
+
 def check_assistant(page, tag, press, fit, tmp):
     ui = page.get_by_test_id
     def capture(name):
@@ -294,6 +311,8 @@ def check_assistant(page, tag, press, fit, tmp):
     ui('profile-name').fill('书房小铺')
     press(ui('profile-create'))
     expect(page.locator('[data-testid^="assist-template-"]')).to_have_count(5)
+    check_login_panel(page, press, confirm, fit)
+    capture('personal-login')
     fit()
     press(ui('assist-template-parcel'))
     expect(ui('assist-price')).to_have_value('99')
@@ -484,6 +503,10 @@ def run(page, url, mobile, password, tmp):
             press(button('打开导航'))
         press(ui('nav-'+key))
         expect(page).to_have_url(url+'/#'+key)
+        if not mobile:
+            # Wait for the Vue route change and its focus handoff before Enter.
+            expect(ui('nav-'+key)).to_have_attribute('aria-current', 'page')
+            expect(page.locator('main.content')).to_be_focused()
         expect(page.locator('.content h1').first).to_be_visible()
     def fit():
         assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth+2'),page.url

@@ -2,6 +2,7 @@
 import {computed,onBeforeUnmount,onMounted,ref,shallowRef,watch} from 'vue'
 import {ArrowRight,ArrowUpRight,BookOpenCheck,LockKeyhole,MessageSquareText,PauseCircle,PlayCircle,Plus,Store,Trash2} from 'lucide-vue-next'
 import Assistant from './Assistant.vue'
+import PersonalLogin from './PersonalLogin.vue'
 import DutyPanel from './DutyPanel.vue'
 import ShopWizard from './ShopWizard.vue'
 import ReadonlyPanel from './ReadonlyPanel.vue'
@@ -98,8 +99,8 @@ function manage(remove=false){
     const item=account.value
     if(!item)return
     const {id,version,blocked,name}=item
-    if(remove&&!await ask('将删除「'+name+'」的本地核验记录、'+products.value.length+' 个商品规格及值守规则和未用卡密。无法恢复。保留已分配卡密和订单的防重摘要。','删除本地档案','删除档案'))return
-    if(!remove&&blocked&&!await ask('请先确认「'+name+'」的异常已经处理。恢复仅对本地建议和预演生效。','恢复店铺','确认恢复'))return
+    if(remove&&!await ask('将解除「'+name+'」的账号关联，并删除本地核验记录、'+products.value.length+' 个商品规格及值守规则和未用卡密。无法恢复。保留已分配卡密和订单的防重摘要。','删除本地档案','删除档案'))return
+    if(!remove&&blocked&&!await ask('请先确认「'+name+'」的异常已经处理。恢复后如需登录闲鱼网页，请重新扫码。','恢复店铺','确认恢复'))return
     await request('/assist/accounts/'+id+(remove?'/remove':'/risk'),remove?{version}:{version,blocked:!blocked})
     await load()
     reset()
@@ -127,14 +128,14 @@ function manage(remove=false){
           <span class="tile"><Store/></span>
           <div>
             <h2>{{account?'添加另一家店铺':'先给店铺起个别名'}}</h2>
-            <p>{{review?'先创建本地档案并添加一个商品规格，再对照闲鱼 App 的订单金额和售后状态。':access?'按店铺记录申请进度，逐项核实渠道能做什么。':'无需闲鱼账号。建档后选一个商品模板，就能试算报价、生成回复和预演发货。'}}</p>
+            <p>{{review?'先创建本地档案并添加一个商品规格，再对照闲鱼 App 的订单金额和售后状态。':access?'按店铺记录申请进度，逐项核实渠道能做什么。':'个人卖家建档后可以扫码登录闲鱼官网。也可以直接用商品模板试算报价、生成回复和预演发货。'}}</p>
           </div>
           <a href="https://www.goofish.com/im" target="_blank" rel="noopener noreferrer">打开闲鱼消息 <ArrowUpRight/></a>
         </div>
         <form class="stack compact" @submit.prevent="create">
           <label>店铺别名<input data-testid="profile-name" v-model.trim="alias" required maxlength="40" autocomplete="off" placeholder="例如 书房小铺"></label>
           <label>计划使用的渠道<select v-model="route" data-testid="profile-channel"><option v-for="(label,key) in channels" :key="key" :value="key">{{label}}</option></select></label>
-          <small>只有个人账号时保留「仅在本地使用」即可。请勿填写手机号、密码、Cookie 或密钥。建档不会登录闲鱼。</small>
+          <small>个人账号保留「仅在本地使用」，建档后可在个人卖家助手选择扫码登录。请勿填写手机号、密码、Cookie 或密钥。</small>
           <div class="row wrap">
             <button class="btn primary" :disabled="busy||!alias" data-testid="profile-create">创建本地档案<ArrowRight/></button>
             <button type="button" class="text" v-if="account" @click="adding=false">取消</button>
@@ -152,7 +153,7 @@ function manage(remove=false){
             <button class="text" :disabled="busy" @click="add" data-testid="profile-add"><Plus/>新建档案</button>
           </div>
           <div class="row wrap">
-            <span class="chip" :class="account.blocked||account.expired?'red':'muted'">{{account.blocked?'店铺已暂停':account.expired?'记录已到期':channels[account.channel]}}</span>
+            <span class="chip" :class="account.blocked||account.expired?'red':'muted'">{{account.blocked?'店铺已暂停':account.expired?'记录已到期':account.channel==='local'?'本地档案':channels[account.channel]}}</span>
             <button class="btn" :disabled="busy" @click="manage()" data-testid="profile-risk">
               <PlayCircle v-if="account.blocked"/><PauseCircle v-else/>{{account.blocked?'恢复店铺':'暂停店铺'}}
             </button>
@@ -166,6 +167,7 @@ function manage(remove=false){
             <button :class="{chosen:!duty}" :aria-pressed="!duty" data-testid="duty-back" @click="duty=false">个人卖家助手</button>
             <button :class="{chosen:duty}" :aria-pressed="duty" data-testid="duty-open" @click="duty=visitedDuty=true">自动值守</button>
           </div>
+          <PersonalLogin v-if="!duty&&account.channel==='local'" :key="'login-'+account.id" :account="account" :paused="paused"/>
           <Assistant v-show="!duty" :key="account.id" :account="account" :products="products" :paused="paused" @refresh="load"/>
           <DutyPanel v-if="visitedDuty" v-show="duty" :key="'duty-'+account.id" :active="duty" :account="account"
             :products="products" :paused="paused" @edit="duty=false"/>
@@ -187,7 +189,7 @@ function manage(remove=false){
               </div>
               <small>只填脱敏摘要和自编代号。请勿填写文件路径、链接、密钥或个人信息。</small>
             </details>
-            <p class="hint">以下为手动记录。保存后需在「只读核对」单独核验服务商授权。鱼伴不会收发消息、改价或发货。</p>
+            <p class="hint">以下为手动记录。服务商授权需在「只读核对」单独核验。保存记录不会授权自动收发消息、改价或发货。</p>
             <div class="checks">
               <label v-for="c in data.capabilities" :key="c.key">
                 <span class="fill"><b>{{c.label}}</b><small>{{c.reason}}</small></span>

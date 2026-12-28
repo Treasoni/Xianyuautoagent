@@ -1,5 +1,14 @@
 # 重要变更
 
+## [0.6.0](https://github.com/Treasoni/Xianyuautoagent/releases/tag/v0.6.0)
+
+2026-12-28　T-17、T-18 · [扫码登录与换号指南](../login.md)
+
+- 在「个人卖家助手」选择本地档案后可直接扫码，无需创建商品或导入日常浏览器登录资料。
+- 支持核对本人资料、确认关联、打开官网消息、断开和解除关联。各档案的浏览器会话隔离，专用窗口关闭后需重新扫码。
+- 消息由本人手动处理。扫码不会启用自动回复、平台改价或发货。
+- 恢复模拟备份时可等待短暂的后台任务完成。等待期间如有新数据写入，工作台将停止恢复并提示重新核对。
+
 ## [0.5.0](https://github.com/Treasoni/Xianyuautoagent/releases/tag/v0.5.0)
 
 2026-12-27　T-15、T-16 · [构建与发布记录](https://github.com/Treasoni/Xianyuautoagent/actions/runs/52087659856)

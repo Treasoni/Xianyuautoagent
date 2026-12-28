@@ -32,6 +32,8 @@ T-15 完成 development P5。独立实现[自动值守](../duty.md)，支持本�
 
 T-16 完成 release P3。[v0.5.0](https://github.com/Treasoni/Xianyuautoagent/releases/tag/v0.5.0) 对应 main 上的提交 `79c66cb`。[Windows Release](https://github.com/Treasoni/Xianyuautoagent/actions/runs/52087659856) 首次在桌面连续导航时超时，跳过发布。在同一提交重跑全部检查后通过，已发布并复验 ZIP 和校验文件。
 
+T-17 完成 development P5。v0.6.0 Windows 本地候选版新增[个人账号扫码登录](../login.md)、档案关联、断开、解除和打开官网消息。真实账号由本人扫码确认，识别模块已实测，测试窗口已关闭。未保留可复用的登录态，未推送发布。
+
 ## 正在进行
 
 参见[任务表](tasks.md)。交接时关联任务编号与实际改动。
@@ -90,11 +92,19 @@ T-16 正式 ZIP 共 26,391,407 字节。用 `Get-FileHash` 核对 SHA-256 为 `1
 
 T-16 执行 `python scripts/browser-test.py --zip build/t16-assets/Yuban-Windows-x64.zip`，正式包解压启动、桌面和移动尺寸、接入回执、防重、暂停、备份与恢复均通过。临时脚本 `python build/t16_upgrade.py` 验证从正式 v0.4.0 升级，保留模拟档案、规格、登录与暂停状态，接入默认关闭。另用临时脚本 `python build/t16_navigation.py build/t16-assets/Yuban-Windows-x64.zip` 验证 288 次键盘与鼠标导航。未操作真实闲鱼账号或订单。
 
+T-17 运行 `python .ai/agent.py verify --run development T-17`，后端 404 项、前端 74 项、类型检查、生产构建、打包静态检查和浏览器回归均通过。补测首次加载期间的登录占位、空链接、失效和换号。桌面导航等焦点交接后再执行下一次键盘操作。首次解压版回归遇到模拟恢复 409，已对短时后台工作做有界等待，数据变化仍拒绝恢复。新增两项并发测试均通过。
+
+T-17 运行本机临时脚本 `python build/t17_live.py`，在独立窗口验证官方二维码和本人手机确认后的资料识别，连续五次匹配，随后关闭。未打开真实私信或操作订单。确认关联、重新核对、打开消息、重复档案、切号及过期使用离线页面和测试替身验证。工作台未存入本次真实账号。
+
+T-17 执行 `python scripts/source-package.py`、`pwsh -File scripts/package.ps1 -Versioned -SkipWebBuild`、`python scripts/browser-test.py --zip dist/v0.6.0/Yuban-Windows-x64.zip`。临时脚本 `python build/t17_portable.py` 验证解压版启动、官网等待扫码和取消，`python build/t17_upgrade.py` 验证从 v0.5.0 升级后保留登录、档案、规格、暂停和值守规则，不自动建立关联。核对驱动与发行包记录，离线扫描的二进制命中为上游 Node 内嵌字符串。保留既有测试客户端弃用及可选时区和数据库驱动打包警告。
+
 ## 当前问题
 
-容器实测、第二台 Windows 机器、真实外部服务和 24 小时连续运行未验证。详见[已知问题](issues.md)。
+已在本机 Chrome 验证个人扫码和本人资料识别。容器实测、第二台 Windows 机器、真实消息与交易、外部模型和 24 小时连续运行未验证。详见[已知问题](issues.md)。
 
 ## 下一步
+
+T-17 后续在本人明确操作下验证真实档案关联、同一浏览器打开消息和多账号情形。扫码不改变平台权限，自动收发与交易仍需单独接入。若网页结构变化，先断开并使用手动流程。
 
 T-16 维护者跟踪首次导航超时。若遇到启动、数据迁移或重复分配异常，应停止新版及接入程序，单独保留新版数据，在独立目录使用 v0.4.0 和升级前的完整私人备份恢复。重新启用交付前，逐笔核对升级后订单、回执和已分配库存。
 

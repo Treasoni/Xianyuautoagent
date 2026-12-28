@@ -6,6 +6,10 @@
 
 ## 目录与模块
 
+`launcher.py` 在仅监听本机回环地址时启用桌面登录。`fish/personal.py` 管理档案、管理员会话和独立窗口生命周期。`fish/personal_browser.py` 使用 Playwright 驱动系统 Chrome 或 Edge。浏览器使用临时上下文，官网窗口展示二维码，辅助库的 `personal_key` 和 `personal_bindings` 保存本机密钥与带密钥的资料摘要。断开后不保留可登录的浏览器会话。
+
+`web/src/PersonalLogin.vue` 和 `web/src/personal.ts` 只在本地档案下显示登录状态，使用 `/api/personal/` 路由。UI 轮询不会重复提交登录或关联请求。确认关联和打开官网消息时重新加载本人资料核验。登录模块不读取私信，不调用值守和交易接口。打包前后核查 Playwright 驱动文件与已安装发行包的记录和摘要。
+
 `web/src/DutyPanel.vue` 和 `fish/duty.py` 负责规则、试聊、会话接管及本机 HTTP 接入。管理接口沿用管理员会话，`/api/bridge/` 限回环地址及独立的分角色凭据。规则与会话摘要增量存入 `assist.db`。消息正文不入库。规则和接管状态在可选本机推理前后复核。接入协议见[值守说明](../duty.md)。
 
 `fish/duty_rules.py` 确定回复和报价，`fish/duty_match.py` 只接受本机模型返回的关键词编号。`fish/duty_stock.py` 在单一事务中核对已分配数量、去重和分配。接入程序负责真实送达及回执。模拟库存、手工核对和已授权的只读查询不触发分配。

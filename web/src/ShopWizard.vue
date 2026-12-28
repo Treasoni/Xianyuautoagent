@@ -58,7 +58,7 @@ function act(action:'identify'|'bind'|'disconnect'){
 <template>
   <section class="card padded stack compact wizard">
     <h2>个人店铺怎么用？</h2>
-    <p>只有个人账号也能使用辅助客服。选择「仅在本地使用」，在闲鱼网页查看消息，自己核对后回复。</p>
+    <p>选择「仅在本地使用」并保存，去个人卖家助手扫码登录闲鱼官网。消息由你核对后手动发送。</p>
     <button class="btn" @click="go('assist')" data-testid="wizard-local">去辅助客服</button>
     <details :open="account.channel==='partner'">
       <summary>可选 · 授权后查询一笔订单</summary>

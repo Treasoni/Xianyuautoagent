@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from filelock import FileLock
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import __version__, archive, assist, chat, db, duty, identity, notify, readonly, safety, trade, vault
+from . import __version__, archive, assist, chat, db, duty, identity, notify, personal, readonly, safety, trade, vault
 from .db import tx, rows
 
 PUBLIC = {'/api/auth', '/api/login', '/api/setup', '/api/health'}
@@ -61,7 +61,7 @@ async def worker(app, func, seconds):
             app.state.active -= 1
 
 
-def create_app(directory=None, *, workers=True, personal_app=None):
+def create_app(directory=None, *, workers=True, personal_app=None, desktop_login=False):
     root = Path(directory or data_path())
 
     @asynccontextmanager
@@ -70,6 +70,7 @@ def create_app(directory=None, *, workers=True, personal_app=None):
         with FileLock(str(root / 'instance.lock'), timeout=0):
             app.state.sessions = {}
             app.state.reader = readonly.Reader(personal_app)
+            app.state.personal = personal.Manager(enabled=desktop_login)
             app.state.failures = deque()
             app.state.active = 0
             app.state.maintenance = False
@@ -80,6 +81,7 @@ def create_app(directory=None, *, workers=True, personal_app=None):
             try:
                 db.start(root,trade.SCHEMA + '\n' + chat.SCHEMA,trade.seed)
                 assist.start(root)
+                personal.init(root)
                 readonly.init(root)
                 duty.init(root)
                 with tx() as conn:
@@ -97,6 +99,7 @@ def create_app(directory=None, *, workers=True, personal_app=None):
                 app.state.maintenance = True
                 # Threads doing a provider call must finish before releasing the data lock.
                 app.state.stopping.set()
+                await app.state.personal.shutdown()
                 await asyncio.gather(*jobs,return_exceptions=True)
                 db.stop()
 
@@ -111,6 +114,8 @@ def create_app(directory=None, *, workers=True, personal_app=None):
 
     @app.exception_handler(RequestValidationError)
     async def validation(request,exc):
+        if request.url.path.startswith('/api/personal/'):
+            return err('请刷新档案后重新核对登录窗口',422)
         if request.url.path.startswith('/api/readonly/'):
             return err('请检查单号、规格、金额和数量。只填核对所需字段。',422)
         if request.url.path.startswith(('/api/duty/', '/api/bridge/')):
@@ -148,6 +153,8 @@ def create_app(directory=None, *, workers=True, personal_app=None):
                 if 'transfer-encoding' in request.headers and path!='/api/restore':
                     return err('请使用已知长度的请求',411)
                 safe = PUBLIC | {'/api/logout','/api/assist/pause','/api/readonly/disconnect'}
+                if path.startswith('/api/personal/') and path.endswith(('/disconnect','/forget')):
+                    safe = safe | {path}
                 if path not in safe:
                     if not path.startswith('/api/assist/') and assist.is_paused():
                         return err('已紧急暂停，请核对后再恢复本地处理',409)
@@ -166,6 +173,19 @@ def create_app(directory=None, *, workers=True, personal_app=None):
                 return err('数据维护尚未完成，请稍后刷新',409)
             if not identity.authenticated(request):
                 return err('请重新登录',401)
+        # A short poll (including the login panel's GET) or an idle worker tick
+        # can overlap the restore click. Wait before reading the upload, never
+        # replay it. A concurrent write still requires a new confirmation.
+        if path == '/api/restore' and request.method == 'POST' and state.active and not state.maintenance:
+            revision = db.serial
+            for _ in range(20):
+                await asyncio.sleep(.02)
+                if not state.active or state.maintenance or revision != db.serial:
+                    break
+            if not identity.authenticated(request):
+                return err('请重新登录',401)
+            if revision != db.serial or assist.is_paused():
+                return err('工作台数据已变化，请重新核对后再恢复',409)
         if state.maintenance or (exclusive and state.active):
             return err('后台正在处理任务，请稍后重试',409)
         if exclusive:
@@ -175,6 +195,10 @@ def create_app(directory=None, *, workers=True, personal_app=None):
             state.active+=1
         try:
             response=await call_next(request)
+            if (request.method == 'POST' and response.status_code < 300
+                    and (path in {'/api/logout','/api/assist/pause','/api/restore'}
+                         or path.startswith('/api/assist/accounts'))):
+                await state.personal.revalidate()
         finally:
             if counted:
                 state.active-=1
@@ -189,7 +213,7 @@ def create_app(directory=None, *, workers=True, personal_app=None):
             response.headers['Cache-Control']='no-store'
         return response
 
-    for module in (identity,trade,chat,notify,archive,assist,readonly,vault,duty):
+    for module in (identity,trade,chat,notify,archive,assist,readonly,vault,duty,personal):
         app.include_router(module.router,prefix='/api')
 
     @app.get('/api/health')

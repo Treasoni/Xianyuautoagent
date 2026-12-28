@@ -2,7 +2,9 @@
 
 ## [0.6.0](https://github.com/Treasoni/Xianyuautoagent/releases/tag/v0.6.0)
 
-2026-12-28　T-17、T-18 · [扫码登录与换号指南](../login.md)
+2026-12-28　T-17、T-18 · [构建与发布记录](https://github.com/Treasoni/Xianyuautoagent/actions/runs/52255022031)
+
+[Windows 64 位便携包](https://github.com/Treasoni/Xianyuautoagent/releases/download/v0.6.0/Yuban-Windows-x64.zip) · [SHA-256 校验文件](https://github.com/Treasoni/Xianyuautoagent/releases/download/v0.6.0/SHA256SUMS.txt) · [扫码登录与换号指南](../login.md)
 
 - 在「个人卖家助手」选择本地档案后可直接扫码，无需创建商品或导入日常浏览器登录资料。
 - 支持核对本人资料、确认关联、打开官网消息、断开和解除关联。各档案的浏览器会话隔离，专用窗口关闭后需重新扫码。

@@ -2,7 +2,7 @@
 
 ## 用途
 
-v0.6.0 Windows 本地候选版支持[个人账号扫码登录](../login.md)。通过专用浏览器打开官网，核对本人资料后可从工作台打开消息。关联记录只用于本机人工核对，不授予自动收发、查单、改价或发货权限。
+[v0.6.0 Windows 便携版](https://github.com/Treasoni/Xianyuautoagent/releases/tag/v0.6.0) 支持[个人账号扫码登录](../login.md)。通过专用浏览器打开官网，核对本人资料后可从工作台打开消息。关联记录只用于本机人工核对，不授予自动收发、查单、改价或发货权限。
 
 [v0.5.0](https://github.com/Treasoni/Xianyuautoagent/releases/tag/v0.5.0) 加入[自动值守](../duty.md)。可按规格配置回复和连续议价，使用独立授权的同机程序对接消息和交付。没有内置闲鱼网页接管或私聊接口。
 

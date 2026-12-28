@@ -34,6 +34,8 @@ T-16 完成 release P3。[v0.5.0](https://github.com/Treasoni/Xianyuautoagent/re
 
 T-17 完成 development P5。v0.6.0 Windows 本地候选版新增[个人账号扫码登录](../login.md)、档案关联、断开、解除和打开官网消息。真实账号由本人扫码确认，识别模块已实测，测试窗口已关闭。未保留可复用的登录态，未推送发布。
 
+T-18 完成 release P3。已将提交 `dfb364a` 推送至 main，标签 [v0.6.0](https://github.com/Treasoni/Xianyuautoagent/releases/tag/v0.6.0) 指向该提交。[Windows Release](https://github.com/Treasoni/Xianyuautoagent/actions/runs/52255022031) 构建并测试后发布 ZIP 和校验文件。已从公开页面下载复验。
+
 ## 正在进行
 
 参见[任务表](tasks.md)。交接时关联任务编号与实际改动。
@@ -98,11 +100,19 @@ T-17 运行本机临时脚本 `python build/t17_live.py`，在独立窗口验证
 
 T-17 执行 `python scripts/source-package.py`、`pwsh -File scripts/package.ps1 -Versioned -SkipWebBuild`、`python scripts/browser-test.py --zip dist/v0.6.0/Yuban-Windows-x64.zip`。临时脚本 `python build/t17_portable.py` 验证解压版启动、官网等待扫码和取消，`python build/t17_upgrade.py` 验证从 v0.5.0 升级后保留登录、档案、规格、暂停和值守规则，不自动建立关联。核对驱动与发行包记录，离线扫描的二进制命中为上游 Node 内嵌字符串。保留既有测试客户端弃用及可选时区和数据库驱动打包警告。
 
+T-18 运行 `git check-ignore`、`git diff --cached --check`、`detect-secrets scan --no-verify --all-files`、`actionlint .github/workflows/windows-release.yml` 和 `python .ai/agent.py verify --run release T-18`。核对 37 个暂存文本、106 个本地源码包文件和 Windows 便携包，未发现真实凭据、个人资料或扫码残留。五项验证通过，包括后端 404 项、前端 74 项、构建、打包检查及浏览器回归。保留既有测试客户端弃用警告。
+
+T-18 正式 ZIP 共 70,833,336 字节。运行 `Get-FileHash` 核实 SHA-256 为 `e40aed3a5760a00c42f968b7b8895338649850470dadc60137fc5fb9c5e1e9e2`，与 GitHub 资产摘要及随包校验文件一致。复核 289 个 ZIP 条目、1,658 个内嵌模块及 129 个驱动数据文件。23 个自有代码对象与本机包一致，前端仅有构建标识、资源名和换行差异。额外四个文件为空的安装标记，疑似凭据片段与上游驱动一致。
+
+T-18 执行 `python scripts/browser-test.py --zip build/t18-assets/Yuban-Windows-x64.zip` 验证公开包的桌面与移动尺寸、备份恢复及管理流程。临时脚本 `python build/t18_upgrade.py` 验证从正式 v0.5.0 升级后保留管理员登录、店铺、规格、暂停及值守规则，默认不建立账号关联。测试只使用模拟数据，未在发布阶段重新登录真实账号。真实使用限制见[已知问题](issues.md)。
+
 ## 当前问题
 
 已在本机 Chrome 验证个人扫码和本人资料识别。容器实测、第二台 Windows 机器、真实消息与交易、外部模型和 24 小时连续运行未验证。详见[已知问题](issues.md)。
 
 ## 下一步
+
+T-18 维护者跟踪登录窗口状态和升级兼容性。若出现误关联、无法启动或数据异常，应断开登录窗口和接入程序，停止服务，另存新版数据，再用独立目录中的 v0.5.0 和升级前完整备份恢复。重新启用交付前核对升级后的订单和分配记录。
 
 T-17 后续在本人明确操作下验证真实档案关联、同一浏览器打开消息和多账号情形。扫码不改变平台权限，自动收发与交易仍需单独接入。若网页结构变化，先断开并使用手动流程。
 

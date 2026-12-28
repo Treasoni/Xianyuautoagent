@@ -1,8 +1,12 @@
 # 重要变更
 
-## 0.8.0 本地候选版
+## [0.8.0](https://github.com/Treasoni/Xianyuautoagent/releases/tag/v0.8.0)
 
-2026-12-28　T-21 · [多会话实时客服](../live.md) · [档案通用关键词](../duty.md)
+2026-12-28　T-21、T-22 · [构建与发布记录](https://github.com/Treasoni/Xianyuautoagent/actions/runs/52284581541) · [多会话实时客服](../live.md) · [档案通用关键词](../duty.md)
+
+[Windows 64 位便携包](https://github.com/Treasoni/Xianyuautoagent/releases/download/v0.8.0/Yuban-Windows-x64.zip) · [SHA-256 校验文件](https://github.com/Treasoni/Xianyuautoagent/releases/download/v0.8.0/SHA256SUMS.txt)
+
+从上个公开版 v0.6.0 升级时，请先停止旧版，备份完整数据目录，再在新目录解压。升级后各会话默认未监听。首次使用建议先选一个会话，仅拟稿，核对消息和报价。
 
 - 一个个人账号可选中最多 3 位买家，各自独立拟稿、报价和接管。可一键接管当前档案全部会话，接管后可恢复仅拟稿。
 - 增加 0 至 30 秒自动回复延迟。新消息到达会取消旧建议。面板显示咨询数、发送数、剩余时间和最近 30 条处理记录。

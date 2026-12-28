@@ -42,6 +42,8 @@ T-20 复核 v0.7.0 候选版的隐私和提交范围。main 同步仅包含 46 �
 
 T-21 完成 development P5。参照 [xianyu-auto-reply 的规则和接管流程](../live.md)独立实现 v0.8.0 本地候选版。个人档案支持最多 3 个会话，加入通用关键词、发前等待、最近处理记录、全部接管与恢复仅拟稿。未提交、推送或发版。
 
+T-22 完成 release P3。提交 [`4f0aa9b`](https://github.com/Treasoni/Xianyuautoagent/commit/4f0aa9b68bbfc95cd2fda714fd9ca6b440ad43d5) 已推送 main，同一提交上的标签 [v0.8.0](https://github.com/Treasoni/Xianyuautoagent/releases/tag/v0.8.0) 触发 [Windows Release](https://github.com/Treasoni/Xianyuautoagent/actions/runs/52284581541)。构建、解压测试与发布均成功，已从发布页下载并复核两个附件。
+
 ## 正在进行
 
 参见[任务表](tasks.md)。交接时关联任务编号与实际改动。
@@ -124,11 +126,19 @@ T-21 运行 `python .ai/agent.py verify --run development T-21`，后端 576 项
 
 T-21 运行 `python scripts/source-package.py`、`pwsh -File scripts/package.ps1 -Versioned -SkipWebBuild`、`python scripts/browser-test.py --zip dist/v0.8.0/Yuban-Windows-x64.zip` 及本机临时脚本 `python build/t21_upgrade.py`。新版解压运行和从 v0.7.0 升级通过，保留登录、档案、商品、规则和暂停状态，三个会话默认未监听。已执行 `actionlint`、`git diff --check` 和本地隐私检查，119 个源码包文件及 286 个便携包条目通过，未发现账号凭据或私人文件。保留既有测试客户端弃用和可选时区、数据库驱动打包警告。本次未联网登录真实账号，未测试实际消息投递。
 
+T-22 执行 `git check-ignore`、`git diff --cached --check`、`detect-secrets scan --no-verify --all-files`、`actionlint .github/workflows/windows-release.yml` 和 `python .ai/agent.py verify --run release T-22`。五项检查通过，包括后端 576 项、前端 96 项、生产构建、打包配置及桌面和窄屏浏览器回归。既有测试客户端弃用提示仍在。核对 GitHub 隐私邮箱、42 个变更文件、119 项本地源码包、286 项本地便携包和 212 个标签文件，未发现真实凭据或私人数据。疑似凭据的驱动片段与上游文件一致，文档和测试中的联系方式为示例。
+
+T-22 通过 `Get-FileHash` 核实正式 ZIP 共 70,892,607 字节，SHA-256 为 `cdf5e30e2bc475decf3163e8ed683366d5fc8e84cec36c79013b00df562c1e2a`，与 GitHub 资产摘要和随包校验文件一致。复查 290 个条目及 1,661 个内嵌 Python 模块。26 个自有代码对象与本机包逐字节一致，前端资源仅有构建标识、名称和换行差异，云端包多出的 4 个安装标记为空。
+
+T-22 执行 `python scripts/browser-test.py --zip build/t22-assets/Yuban-Windows-x64.zip` 复验正式包启动、桌面和窄屏交互、备份恢复、人工接管及模拟交易。使用临时脚本 `python build/t22_upgrade06.py`、`python build/t22_upgrade.py` 测试从公开版 v0.6.0 及本地版 v0.7.0 升级，均保留本地管理员登录、档案、规格、规则和暂停状态，3 个会话初始均未监听。升级命令外层校验拼接错误已修正，固定摘要复跑通过。全程使用临时模拟数据，未登录真实账号或向买家发消息。
+
 ## 当前问题
 
 已在本机 Chrome 验证个人扫码和本人资料识别。容器实测、第二台 Windows 机器、真实消息与交易、外部模型和 24 小时连续运行未验证。详见[已知问题](issues.md)。
 
 ## 下一步
+
+T-22 由维护者跟进真实多标签收发和升级兼容性。出现会话错配、重复回复、启动失败或数据异常时，先全部接管、断开并停服，另存新版数据。使用独立目录的 v0.6.0 和升级前完整备份回退，核对期间的订单及交付记录后再恢复值守。
 
 T-21 在双方同意的测试会话里先确认单标签只拟稿，再验证同账号不同标签是否同步收到新咨询。需另获真实发送授权后核对发送、回显和接管。若出现重复或遗漏，先全部接管并断开，回官网核对。回退时停服、另存数据，使用独立目录的 v0.7.0 和升级前私人备份。
 

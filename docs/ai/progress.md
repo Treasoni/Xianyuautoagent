@@ -2,9 +2,17 @@
 
 ## 进行中
 
-T-25 已获授权，合并 T-23 与 T-24 的改动，从 main 发布 v0.10.0。发布基线为 `bed8cbc`，上一公开版为 v0.8.0。通过版本标签触发 Windows Release 工作流，仅上传云端构建的 Windows 便携包和校验文件。专用浏览器、账号、数据库、截图和本地构建目录不随提交上传。升级前停服并保留完整数据副本。若无法启动、数据异常或发生错发，维护者应停止值守，在独立目录用上一版和升级前快照回退，核清交易、分件记录及库存后再恢复。
+暂无进行中的开发任务。
 
 ## 已完成
+
+T-25 完成 release P3。已将 T-23 与 T-24 的 53 个变更文件提交到 main。[提交 73a420f](https://github.com/Treasoni/Xianyuautoagent/commit/73a420f662edf9a6ddbeb690480874adac2043ea) 的标签触发 [Windows Release](https://github.com/Treasoni/Xianyuautoagent/actions/runs/52443507280)，构建与发布均成功。GitHub 已将 [v0.10.0](https://github.com/Treasoni/Xianyuautoagent/releases/tag/v0.10.0) 列为最新正式版。正式 ZIP 的 SHA-256 为 `18ae8b5f0aa433eb064edf1d81b39a54a9b634a559ad02ae4e6a13335210a7cd`。
+
+T-25 已审阅验收配置，运行 `python .ai/agent.py verify --run release T-25`，后端 665 项、前端 116 项、生产构建、打包配置和桌面与窄屏回归均通过。另运行 `actionlint`、`pip check`、`git check-ignore`、`git diff --cached --check` 及 `detect-secrets scan --no-verify --all-files`。核对了 GitHub 隐私邮箱、标签下 226 个文件、源码包清单、候选包与正式包，未发现私人文件或真实凭据。旧版图文指南与 v0.8.0 一致。命中项经复核为合成样例、密码输入控件、校验值与上游浏览器驱动中的固定片段。
+
+T-25 已从正式发布页下载两个附件，校验文件和 GitHub 摘要均相符。复核 292 个 ZIP 条目及内嵌模块，30 个项目模块的字节码与本机候选包一致。前端资源在归一化构建标识和换行后匹配。运行 `python scripts/browser-test.py --zip build/t25-assets/Yuban-Windows-x64.zip`，启动、桌面与窄屏、接管、恢复和模拟交易通过。临时脚本 `build/t25_upgrade.py` 和 `build/t25_upgrade09.py` 验证从公开 v0.8.0 及本地 v0.9.0 升级，保留管理员登录、档案、规格、规则与暂停状态，未自动开启发现、监听或接待。
+
+本次发布未登录真实账号或执行平台交易，未验证 Docker 镜像、实际交易授权或连续七天运行。维护者后续先以仅拟稿验证测试会话。升级前停服并保留完整数据副本，若启动、数据或回复异常，暂停并断开值守，另存新版数据，在独立目录使用 v0.8.0 和升级前快照回退，核清订单、回执及库存后再恢复。
 
 T-24 v0.10.0 本地候选版已完成 P5 交接。新增[新客接待](../reception.md)与[交易审批和分件核对](../fulfillment.md)。每次登录独立开启，默认手动。离线覆盖首问与旧未读增量、三标签轮换、规则失效、规格和数量变化、一次澄清、连续议价、人工接管、回显与断线、过期核单及重复回执。交易由外部授权程序执行。升级前停服备份，停用接待可恢复手动模式，降级前核对未完成交易与库存。
 

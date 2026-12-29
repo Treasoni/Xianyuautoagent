@@ -39,6 +39,10 @@ def test_offline_web_inbox_conversation(tmp_path, monkeypatch):
                     args=["--host-resolver-rules=MAP * ~NOTFOUND", "--disable-background-networking"])
                 self.context = await self.browser.new_context(offline=True, service_workers="block")
                 await self.context.route("**/*", intercept)
+                # Simulate the page's online indicator only. The browser stays
+                # network-isolated even when exercising an apparently healthy chat.
+                await self.context.add_init_script(
+                    "Object.defineProperty(navigator,'onLine',{configurable:true,value:true})")
                 self.pages = {}
             if slot not in self.pages:
                 page = await self.context.new_page()
@@ -128,4 +132,45 @@ def test_offline_web_inbox_conversation(tmp_path, monkeypatch):
         assert all(row["status"] == "human" for row in ok(change(1, "takeover_all"))["slots"])
         assert ok(desk.post("stop"))["status"] == "idle"
         assert sent() == ["纯棉材质。", "纯棉材质。"]
+
+        # An explicit selection in the second tab opens the row that was
+        # discovered in the first tab. Only its last buyer text may be drafted.
+        assert ok(change(2, "stop"))["status"] == "idle"
+        target = window.pages[2]
+        c.portal.call(target.evaluate, """() => {
+            const side = document.querySelector('aside')
+            const row = side.lastElementChild
+            row.onclick = () => {
+                side.firstElementChild.classList.remove('conversation-item-active--test')
+                row.classList.add('conversation-item-active--test')
+                row.querySelector('sup').remove()
+                document.querySelector('[class*=text1]').innerText = '其他买家'
+                list.querySelector('ul').replaceChildren()
+                appendMessage('buyer','不要读取较早咨询')
+                appendMessage('buyer','新会话的材质呢')
+            }
+        }""")
+        assert ok(desk.post("discover"))["discovery"]["enabled"]
+        until(lambda: desk.state()["discovery"]["items"])
+        item, = desk.state()["discovery"]["items"]
+        assert item["slot"] == 1 and item["position"] == item["unread"] == 2
+        assert "其他买家" not in str(item) and "peer_key" not in item
+        opened_row = ok(change(2, "pick", candidate=item["id"]))
+        assert opened_row["discovery"]["picked_seconds"][1] > 0
+        assert ok(change(2, "watch", continuous=True))["continuous"]
+        until(lambda: state(2)["draft"] == "纯棉材质。")
+        assert "新会话的材质呢" in str(state(2)) and "不要读取较早咨询" not in str(state(2))
+        assert ok(change(2, "auto"))["status"] == "auto"
+        # Remove the synthetic online indication so the real offline state
+        # interrupts the poll. A temporary outage must never re-enable sending.
+        c.portal.call(target.evaluate, "delete navigator.onLine")
+        until(lambda: state(2)["retry_seconds"] > 0)
+        assert state(2)["status"] == "watching"
+        c.portal.call(target.evaluate, """() => {
+            Object.defineProperty(navigator,'onLine',{configurable:true,value:true})
+            appendMessage('buyer','恢复后的材质呢')
+        }""")
+        until(lambda: state(2)["draft"] == "纯棉材质。")
+        assert state(2)["status"] == "watching" and not state(2)["retry_seconds"]
+        assert c.portal.call(target.evaluate, "sent") == ["纯棉材质。"]
         assert desk.personal("disconnect")["status"] == "closed"

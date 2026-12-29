@@ -118,6 +118,11 @@ async def check_browser(executable):
         assert requests.count(login.INBOX) == 1
         first, second, third = window.inbox, await window.messages(2), await window.messages(3)
         assert len(context.pages) == 4 and len({first, second, third}) == 3
+        for i, tab in enumerate((first, second, third), 1):
+            assert (await tab.title()).startswith(f"鱼伴 · 会话 {i}")
+            assert await tab.locator('#yuban-inbox-hint').count() == 1
+            assert await tab.locator('#yuban-inbox-hint').evaluate("el => getComputedStyle(el).pointerEvents") == "none"
+        assert not await page.locator('#yuban-inbox-hint').count()
         await second.evaluate("""() => {
             const draft = document.createElement('textarea')
             draft.value = '未发出的演练草稿'

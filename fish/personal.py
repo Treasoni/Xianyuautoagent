@@ -4,6 +4,7 @@ from collections import deque
 from contextlib import closing, suppress
 from dataclasses import dataclass, field
 import hmac
+import math
 from pathlib import Path
 import re
 import secrets
@@ -14,7 +15,7 @@ from typing import Literal
 from fastapi import APIRouter, Request
 from pydantic import Field
 
-from . import assist, db, identity, personal_browser
+from . import assist, db, discovery, identity, personal_browser
 
 router = APIRouter(prefix="/personal")
 LOGIN_SECONDS = 300
@@ -80,11 +81,30 @@ class Window:
     inboxes: dict = field(default_factory=dict)
     watches: dict = field(default_factory=dict)
     takeover_epoch: int = 0
+    finder: discovery.Finder | None = None
+    picked: dict = field(default_factory=dict)
+    picking: bool = False
+    owner_until: float = math.inf
+    recovering: bool = False
+    reception: object | None = None
+    reception_revision: int = 0
+    reception_hint: str = "默认手动接待。"
+    reception_review: int = 0
+
+    def persistent(self):
+        return self.status == "connected" and (self.finder is not None or any(
+            w.continuous and w.status != "lost" for w in self.watches.values()))
+
+    def may_continue(self, now):
+        # Only a natural timeout, never revocation, can leave an explicitly
+        # enabled desktop job running. This never authenticates a web request.
+        return now >= self.owner_until and self.persistent()
 
     def page(self, slot):
         page = self.inboxes.get(slot)
         if page is not None and getattr(page, "is_closed", lambda: False)():
             self.inboxes.pop(slot)
+            self.picked.pop(slot, None)
             if slot in self.watches:
                 self.watches[slot].lose("官网消息标签页已关闭，请重新打开并核对会话。")
             return None
@@ -92,6 +112,9 @@ class Window:
 
     def clear_inbox(self):
         self.takeover_epoch += 1
+        self.reception = None
+        self.finder = None
+        self.picked.clear()
         for watch in self.watches.values():
             watch.stop()
         self.watches.clear()
@@ -99,7 +122,7 @@ class Window:
 
     def check(self, conn):
         now = time.monotonic()
-        if self.state.sessions.get(self.owner, 0) <= now or self.state.maintenance:
+        if self.state.maintenance or (self.state.sessions.get(self.owner, 0) <= now and not self.may_continue(now)):
             raise End("closed")
         if self.status in TERMINAL:
             raise End(self.status)
@@ -157,7 +180,7 @@ class Window:
         self.identity = f"{first}***{last} · 本机核对码 {digest.hex()[:6]}"
         if self.status != "connected":
             self.status = "connected" if command == "confirm" else "confirm"
-        if command == "verify":
+        if command in ("verify", "messages", "prepare") or (not command and self.finder):
             return nickname
 
     async def request(self, command, slot=1):
@@ -166,7 +189,7 @@ class Window:
         while self.reply is not None:
             await asyncio.shield(self.reply)
         required = "confirm" if command == "confirm" else "connected"
-        if self.status != required or self.command:
+        if self.status != required or self.command or self.recovering:
             db.problem("登录状态已变化或正在核对，请稍后刷新。", 409)
         self.command, self.command_slot = command, slot
         self.reply = asyncio.get_running_loop().create_future()
@@ -197,6 +220,7 @@ class Manager:
         if len(self.windows) >= 3 or len(self.starts) >= 6:
             db.problem("最多同时打开三个窗口，每分钟最多启动六次。请关闭不用的窗口或稍后重试。", 429)
         self.starts.append(now)
+        window.owner_until = window.state.sessions.get(window.owner, math.inf)
         self.windows[window.key] = window
         window.task = asyncio.create_task(self._run(window))
 
@@ -210,11 +234,18 @@ class Manager:
                 command = window.command
                 window.wake.clear()
                 window.validate()
-                nickname = await window.inspect(browser, command, fresh=bool(command))
-                if command == "messages":
+                if window.may_continue(time.monotonic()):
+                    for watch in window.watches.values():
+                        if not watch.continuous and watch.status != "lost":
+                            watch.lose("工作台登录已过期，已停止本次限时监听。")
+                nickname = await self._observe(window, browser, command)
+                if command in ("messages", "prepare"):
                     slot = window.command_slot
                     try:
-                        opening = browser.messages() if slot == 1 else browser.messages(slot)
+                        if command == "prepare":
+                            opening = browser.messages(slot, background=True)
+                        else:
+                            opening = browser.messages() if slot == 1 else browser.messages(slot)
                         page = await asyncio.wait_for(opening, 30)
                         if page is None and slot == 1:
                             page = getattr(browser, "inbox", None)
@@ -225,12 +256,18 @@ class Manager:
                         window.respond(False)
                         continue
                     window.validate()
-                    await window.inspect(browser, command, fresh=True)
-                    if slot in window.watches and page is not window.page(slot):
-                        window.watches[slot].lose("官网消息窗口已变化，请选中会话后重新监听。")
+                    nickname = await window.inspect(browser, command, fresh=True)
+                    if page is not window.page(slot):
+                        window.picked.pop(slot, None)
+                        if slot in window.watches:
+                            window.watches[slot].lose("官网消息窗口已变化，请选中会话后重新监听。")
                     window.inboxes[slot] = page
                 if command:
                     window.respond(nickname)
+                elif window.finder and nickname and not window.command:
+                    await window.finder.refresh(window, nickname)
+                    if window.reception and not window.picking:
+                        window.reception.observe()
                 del nickname
                 delay = CONNECTED_SECONDS if window.status == "connected" else POLL_SECONDS
                 with suppress(TimeoutError):
@@ -253,6 +290,32 @@ class Manager:
                 window.status = "failed"
             finally:
                 self._retire(window)
+
+    async def _observe(self, window, browser, command):
+        # Only a passive identity check may retry. Never replay a browser action.
+        for delay in (2, 4, 8, 16, 30, 0):
+            try:
+                name = await window.inspect(browser, command, fresh=bool(command) or window.recovering)
+                window.recovering = False
+                return name
+            except (personal_browser.ProfileUnavailable, TimeoutError):
+                if not delay or command or not window.persistent():
+                    raise End("failed") from None
+                if not window.recovering:
+                    window.recovering = True
+                    window.takeover_epoch += 1
+                    window.picked.clear()
+                    if window.finder:
+                        window.finder.unavailable()
+                    if window.reception:
+                        from .reception import stop
+                        stop(window, "官网连接中断，已停止接待，请重新核对。")
+                    for watch in window.watches.values():
+                        watch.takeover("官网连接中断，已转人工。恢复后请核对会话。")
+                    if window.command:
+                        window.respond(False)
+                await asyncio.sleep(delay)
+                window.validate()
 
     def _retire(self, window):
         if self.windows.get(window.key) is window:
@@ -282,6 +345,14 @@ class Manager:
     async def shutdown(self):
         await asyncio.gather(*(self.stop(w) for w in self.windows.values()))
 
+    async def logout(self, owner):
+        # Revoke every affected job before waiting for any browser to close.
+        closing = [w for w in self.windows.values() if w.owner == owner or w.may_continue(time.monotonic())]
+        for window in closing:
+            window.owner_until = math.inf
+            window.clear_inbox()
+        await asyncio.gather(*(self.stop(w) for w in closing))
+
 
 def _local_owner(request):
     origin = str(request.base_url).rstrip("/")
@@ -301,7 +372,12 @@ def _context(request, key, version=None):
     manager = request.app.state.personal
     window = manager.windows.get(key)
     if window and owner != window.owner:
-        db.problem("该档案已在其他工作台会话中打开。", 409)
+        # A fresh local administrator login can reclaim its in-memory jobs
+        # after expiry. Never transfer them to a parallel, older browser session.
+        issued = request.app.state.sessions[owner] - identity.LIFETIME
+        if not window.may_continue(time.monotonic()) or issued < window.owner_until:
+            db.problem("该档案已在其他工作台会话中打开。", 409)
+        window.owner, window.owner_until = owner, request.app.state.sessions[owner]
     with assist._tx() as conn:
         account = assist._get_account(conn, key, version)
         bound = bool(db.one(conn, "SELECT 1 FROM personal_bindings WHERE account_id=?", (key,)))
@@ -320,8 +396,9 @@ def _context(request, key, version=None):
     code = window.status if window else manager.ended.get(key, "idle")
     if reason:
         code = "unavailable"
+    hint = "官网资料核对中断，已停止自动发送，正在重试。" if window and window.recovering else HINT[code]
     return window, dict(status=code, bound=bound, session=window.session if window else "",
-                        identity=window.identity if window and not reason else "", hint=reason or HINT[code])
+                        identity=window.identity if window and not reason else "", hint=reason or hint)
 
 
 @router.get("/{account_id}")

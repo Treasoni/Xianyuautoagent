@@ -82,8 +82,11 @@ def login(credentials: Login, request: Request, response: Response):
 
 
 @router.post('/logout')
-def logout(request: Request, response: Response):
+async def logout(request: Request, response: Response):
     request.app.state.reader.revoke()
-    request.app.state.sessions.pop(request.cookies.get("fish_session",""),None)
+    state = request.app.state
+    owner = request.cookies.get("fish_session", "")
+    state.sessions.pop(owner, None)
+    await state.personal.logout(owner)
     response.delete_cookie("fish_session")
     return {"authenticated":False}

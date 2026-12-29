@@ -44,7 +44,7 @@ onBeforeUnmount(()=>window.removeEventListener('focus',checkOnFocus))
         </p>
         <p v-if="blocked&&state?.status!=='unavailable'">当前档案已暂停或过期，暂时无法登录或打开消息。</p>
         <p v-if="issue" class="issue">{{issue}}</p>
-        <small>点「打开消息」进入标签 1，在官网选择一个会话。其他会话在下方分别打开。监听和自动回复需分别开启。关闭专用窗口后需重新扫码。</small>
+        <small>点「打开消息」进入标签 1。在官网选择一个会话时，监听和自动回复需分别开启。也可在下方设置本次登录的新客接待。关闭专用窗口后需重新扫码。</small>
         <small>本机用官网显示的本人昵称和头像生成核对码，无法唯一识别平台账号。改名或更换头像后可能需重新关联。</small>
       </div>
     </div>

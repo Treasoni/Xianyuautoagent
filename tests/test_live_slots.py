@@ -119,7 +119,8 @@ def create(tmp_path, monkeypatch):
     monkeypatch.setattr(personal, "CONNECTED_SECONDS", .15)
     app = create_app(tmp_path, workers=False, desktop_login=True)
     with TestClient(app, headers=HEADERS, client=("127.0.0.1", 1234), base_url="http://127.0.0.1") as c:
-        ok(c.post("/api/setup", json={"password": "only-for-unit-tests"}))
+        credentials = dict(password=secrets.token_urlsafe(24))
+        ok(c.post("/api/setup", json=credentials))
 
         def account(name="甲店", *, external=False):
             window = Login()
@@ -128,7 +129,9 @@ def create(tmp_path, monkeypatch):
                 return window
 
             monkeypatch.setattr(personal_browser, "open_browser", opened)
-            return Account(c, window, name, monkeypatch, external)
+            account = Account(c, window, name, monkeypatch, external)
+            account.credentials = credentials
+            return account
 
         yield account
 
@@ -160,7 +163,8 @@ def test_default_inbox_slot_validation_and_summary_isolation(create):
     for value in (second["token"], second["draft"], tab.peer, tab.thread, tab.events[-1]["text"]):
         assert value not in str(first)
     assert all(set(s) == {"slot", "status", "thread", "product_id", "qty", "busy",
-                          "opened", "received", "sent"} for s in first["slots"])
+                          "opened", "received", "sent", "retry_seconds", "cooldown_seconds"}
+               for s in first["slots"])
     assert first["slots"][1]["received"] == 1 and first["slots"][1]["qty"] == 2
     assert d.post("stop", 1, token=second["token"]).status_code == 409
 

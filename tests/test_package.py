@@ -24,7 +24,8 @@ def files(tmp_path, monkeypatch):
     (tmp_path/"docs").mkdir()
     entries = {"Yuban/Yuban.exe": b"launcher", check.INTERNAL+"web/dist/index.html": b"test"}
     for name in ["README.md", "docs/assist-guide.md", "docs/personal-seller.md", "docs/reconcile.md",
-                 "docs/vault.md", "docs/duty.md", "docs/login.md", "docs/live.md"]:
+                 "docs/vault.md", "docs/duty.md", "docs/login.md", "docs/live.md",
+                 "docs/reception.md", "docs/fulfillment.md"]:
         (tmp_path/name).write_bytes(name.encode())
         entries["Yuban/"+name] = name.encode()
     entries["Yuban/QuickStart.txt"] = entries["Yuban/docs/assist-guide.md"]

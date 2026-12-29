@@ -155,12 +155,15 @@ def create_app(directory=None, *, workers=True, personal_app=None, desktop_login
                 if 'transfer-encoding' in request.headers and path!='/api/restore':
                     return err('请使用已知长度的请求',411)
                 safe = PUBLIC | {'/api/logout','/api/assist/pause','/api/readonly/disconnect'}
-                if path.startswith('/api/live/') and path.endswith(('/takeover','/takeover_all','/stop')):
+                if path.startswith('/api/live/') and path.endswith(('/takeover','/takeover_all','/stop','/undiscover','/unreception')):
                     safe = safe | {path}
                 if path.startswith('/api/personal/') and path.endswith(('/disconnect','/forget')):
                     safe = safe | {path}
                 if path not in safe:
-                    if not path.startswith('/api/assist/') and assist.is_paused():
+                    # The payment adapter can reconcile already-issued unit IDs while paused.
+                    # Keep frozen/maintenance gates and normal adapter authentication in force.
+                    receipt = path.startswith('/api/bridge/') and path.endswith(('/trade-status','/trade-ack'))
+                    if not receipt and not path.startswith('/api/assist/') and assist.is_paused():
                         return err('已紧急暂停，请核对后再恢复本地处理',409)
                 if path not in safe | EXCLUSIVE:
                     with tx(False) as conn:

@@ -302,10 +302,19 @@ def check_live_panel(page, press, confirm, fit, capture):
     ui = page.get_by_test_id
     personal = "**/api/personal/**"
     live = "**/api/live/**"
+    mappings = "**/api/readonly/*/mappings"
     owner = dict(status="connected", bound=True, session="b"*32, identity="演***乙", hint="测试窗口")
-    idle = dict(status="idle", token="", rev=0, hint="请在官网选择会话", product_id="", qty=1,
+    idle = dict(status="idle", token="", rev=0, hint="请在官网选择会话", product_id="", qty=1, managed=False,
                 thread="", messages=[], draft="", busy=False, unread=0, can_auto=False)
     idle.update(records=[], delay_seconds=0, wait_seconds=0, received=0, sent=0, remaining_seconds=0)
+    idle.update(continuous=False, uptime_seconds=0, heartbeat_seconds=0, retry_seconds=0, cooldown_seconds=0)
+    off = dict(enabled=False, status="off", hint="", age_seconds=None, items=[], picked_seconds=[0, 0, 0])
+    discovery = dict(off)
+    manual = dict(enabled=False, revision=0, delay_seconds=8, entries=[], waiting=0,
+                  oldest_seconds=0, opened=0, review=0, hint="仅本次登录窗口有效。")
+    reception = dict(manual)
+    links = []
+    candidate = dict(id="c"*32, slot=1, position=3, unread=2, age_seconds=4, fresh=True)
     tabs = {i: dict(idle, slot=i, opened=i == 1) for i in (1, 2, 3)}
     calls = []
 
@@ -319,19 +328,51 @@ def check_live_panel(page, press, confirm, fit, capture):
             assert data["session"] == owner["session"] and data["token"] == state["token"]
             assert data["rev"] == state["rev"]
             calls.append(action)
-            if action not in ("open", "takeover_all"):
+            if action not in ("open", "takeover_all", "discover", "undiscover", "pick", "reception", "unreception"):
                 state["rev"] += 1
             if action == "open":
                 state.update(opened=True, hint="已打开官网消息标签。")
+            elif action == "discover":
+                discovery.update(enabled=True, status="ready", hint="仅列出已加载的普通未读会话。",
+                                 items=[candidate], age_seconds=0)
+            elif action == "undiscover":
+                discovery.update(off)
+            elif action == "reception":
+                config = data["reception"]
+                assert config["revision"] == reception["revision"] and config["delay_seconds"] == 5
+                mode = "draft" if reception["enabled"] else "auto"
+                assert config["entries"] == [dict(product_id=links[0]["product_id"], version=1,
+                                                  mode=mode, clarify=mode == "auto")]
+                discovery.update(enabled=True, status="ready", items=[candidate], age_seconds=1)
+                reception.update(enabled=True, revision=config["revision"]+1, delay_seconds=5, entries=config["entries"],
+                                 waiting=1, oldest_seconds=67, opened=2, review=1, hint="已打开新咨询，请核对。")
+                if mode == "draft":
+                    state.update(status="watching", managed=True, continuous=True, token="d"*32, rev=1,
+                                 thread="abc01233", product_id=links[0]["product_id"], can_auto=False, can_send=True,
+                                 draft="面料是棉布。", hint="已生成建议。", delay_seconds=5,
+                                 messages=[dict(role="buyer", text="这款是什么材质？")])
+            elif action == "unreception":
+                assert data["reception"] == dict(revision=reception["revision"], delay_seconds=0, entries=[])
+                reception.update(dict(manual, revision=reception["revision"]+1))
+                state.update(status="human", rev=state["rev"]+1, hint="已转人工。", draft="", can_send=False)
+            elif action == "pick":
+                assert data["candidate"] == candidate["id"] and number == 3 and not state["opened"]
+                state.update(opened=True)
+                discovery.update(items=[], picked_seconds=[0, 0, 120])
             elif action == "watch":
                 assert state["opened"] and data["qty"] == 1 and data["version"] == 1
                 assert data["delay_seconds"] == (8 if number == 1 else 0)
+                assert data.get("continuous", False) is (number == 3)
                 state.update(status="watching", token=str(number)*32, product_id=data["product_id"],
                              thread=f"abc0123{number}", hint="已为最新咨询拟稿，请核对后发送。", unread=2,
                              delay_seconds=data["delay_seconds"], received=1, remaining_seconds=1780,
                              records=[dict(at=int(time.time()),event="生成建议",detail="关键词")],
                              messages=[dict(role="buyer", text="这款是什么材质？")],
                              draft="面料是棉布。", can_auto=True)
+                if number == 3:
+                    assert discovery["picked_seconds"][2] == 120
+                    discovery.update(picked_seconds=[0, 0, 0])
+                    state.update(continuous=True, remaining_seconds=0, uptime_seconds=93617, heartbeat_seconds=1)
             elif action == "send":
                 state["messages"].append(dict(role="seller", text=state["draft"]))
                 state.update(hint="官网已显示本次回复。", draft="", sent=1)
@@ -340,6 +381,8 @@ def check_live_panel(page, press, confirm, fit, capture):
             elif action == "takeover":
                 state.update(status="human", hint="已由人工接管。", draft="", wait_seconds=0)
             elif action == "takeover_all":
+                if reception["enabled"]:
+                    reception.update(dict(manual, revision=reception["revision"]+1))
                 for tab in tabs.values():
                     if tab["status"] in ("watching","auto"):
                         tab.update(status="human", hint="已由人工接管。", draft="", wait_seconds=0,
@@ -349,10 +392,13 @@ def check_live_panel(page, press, confirm, fit, capture):
             else:
                 assert action == "auto"
                 state.update(status="auto", hint="仅自动回复此后收到的新咨询。", wait_seconds=state["delay_seconds"])
-        fields = ("slot","status","opened","thread","product_id","qty","busy","received","sent")
-        route.fulfill(json=dict(state, slots=[{k: s[k] for k in fields} for s in tabs.values()]))
+        fields = ("slot","status","opened","thread","product_id","qty","busy","received","sent",
+                  "retry_seconds","cooldown_seconds")
+        route.fulfill(json=dict(state, discovery=discovery, reception=reception,
+                                slots=[{k: s[k] for k in fields} for s in tabs.values()]))
 
     page.route(personal, lambda r: r.fulfill(json=owner))
+    page.route(mappings, lambda r: r.fulfill(json=links))
     page.route(live, respond)
     try:
         press(ui("personal-refresh"))
@@ -408,8 +454,103 @@ def check_live_panel(page, press, confirm, fit, capture):
         expect(ui("live-status")).to_have_text("未监听")
         assert calls == ["watch", "send", "auto", "open", "watch", "takeover_all", "stop",
                          "resume", "takeover", "stop"]
+        press(ui("live-slot-3"))
+        expect(ui("live-open")).to_contain_text("打开官网标签 3")
+        press(ui("live-discover"))
+        expect(page.locator(".el-message-box")).to_contain_text("登录过期")
+        confirm("开启发现")
+        expect(ui("live-discovery")).to_contain_text("新增 1 个")
+        expect(ui("live-discovery")).to_contain_text("左侧第 3 行")
+        fit()
+        capture("discovery")
+        press(ui("live-pick-0"))
+        expect(page.locator(".el-message-box")).to_contain_text("变成已读")
+        confirm("取消")
+        expect(page.locator(".el-message-box")).to_have_count(0)
+        assert calls[-1] == "discover"
+        press(ui("live-pick-0"))
+        confirm("确认打开")
+        expect(ui("live-picked")).to_contain_text("最后一条文字咨询")
+        expect(ui("live-status")).to_have_text("未监听")
+        expect(ui("live-continuous")).not_to_be_checked()
+        ui("live-continuous").check()
+        press(ui("live-watch"))
+        expect(page.locator(".el-message-box")).to_contain_text("登录过期")
+        confirm("开始监听")
+        expect(ui("live-status")).to_have_text("监听拟稿中")
+        expect(ui("live-stats")).to_contain_text("26 小时")
+        expect(ui("live-health")).to_contain_text("上次成功读取")
+        expect(ui("live-draft")).to_be_visible()
+        fit()
+        capture("continuous")
+        tabs[3].update(retry_seconds=4, can_auto=False, draft="", rev=2)
+        expect(ui("live-status")).to_have_text("读取重试中")
+        expect(ui("live-auto")).to_be_disabled()
+        expect(ui("live-takeover")).to_be_enabled()
+        tabs[3].update(retry_seconds=0, cooldown_seconds=127, status="human", rev=3)
+        expect(ui("live-status")).to_have_text("发送限频")
+        expect(ui("live-auto")).to_be_disabled()
+        fit()
+        press(ui("live-undiscover"))
+        expect(ui("live-discovery")).to_contain_text("未开启")
+        expect(ui("live-status")).to_have_text("发送限频")
+        press(ui("live-stop"))
+        expect(ui("live-status")).to_have_text("未监听")
+        assert calls[10:] == ["discover", "pick", "watch", "undiscover", "stop"]
+        expect(ui("reception-status")).to_have_text("未开启")
+        press(ui("reception-toggle"))
+        expect(ui("reception-mode-0")).to_be_disabled()
+        expect(ui("reception-start")).to_be_disabled()
+        press(ui("reception-toggle"))
+        links.append(dict(product_id=ui("live-product").input_value(), version=1, provider_item="12345",
+                          provider_product=None, provider_sku=None, mapping_version=1))
+        press(ui("reception-toggle"))
+        expect(ui("reception-mode-0")).to_have_value("manual")
+        expect(ui("reception-start")).to_be_disabled()
+        ui("reception-mode-0").select_option("auto")
+        ui("reception-clarify-0").check()
+        ui("reception-delay").fill("31")
+        expect(ui("reception-start")).to_be_disabled()
+        ui("reception-delay").fill("5")
+        press(ui("reception-start"))
+        expect(page.locator(".el-message-box")).to_contain_text("变为已读")
+        expect(page.locator(".el-message-box")).to_contain_text("真实买家")
+        confirm("取消")
+        expect(page.locator(".el-message-box")).to_have_count(0)
+        assert "reception" not in calls
+        fit()
+        capture("reception")
+        press(ui("reception-start"))
+        confirm("确认开启接待")
+        expect(ui("reception-status")).to_have_text("自动回复中")
+        expect(ui("live-reminder")).to_be_visible()
+        expect(ui("live-takeover-all")).to_be_enabled()
+        expect(ui("reception-counts")).to_contain_text("1 分 7 秒")
+        expect(ui("live-pick-0")).to_have_count(0)
+        expect(ui("live-undiscover")).to_have_count(0)
+        press(ui("reception-toggle"))
+        expect(ui("reception-mode-0")).to_have_value("auto")
+        ui("reception-mode-0").select_option("draft")
+        press(ui("reception-start"))
+        confirm("确认更新")
+        expect(ui("reception-status")).to_have_text("仅拟稿")
+        expect(ui("live-managed")).to_be_visible()
+        expect(ui("live-auto")).to_have_count(0)
+        expect(ui("live-send")).to_be_enabled()
+        fit()
+        capture("managed")
+        press(ui("reception-stop"))
+        expect(ui("reception-status")).to_have_text("未开启")
+        expect(ui("live-status")).to_have_text("已转人工")
+        expect(ui("live-resume")).to_have_count(0)
+        expect(ui("live-undiscover")).to_be_enabled()
+        press(ui("live-stop"))
+        press(ui("live-undiscover"))
+        expect(ui("live-discovery")).to_contain_text("未开启")
+        assert calls[-5:] == ["reception", "reception", "unreception", "stop", "undiscover"]
     finally:
         page.unroute(personal)
+        page.unroute(mappings)
         page.unroute(live, respond)
     press(ui("personal-refresh"))
     expect(ui("live-inbox")).to_have_count(0)

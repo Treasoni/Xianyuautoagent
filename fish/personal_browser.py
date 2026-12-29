@@ -17,6 +17,24 @@ PROFILE = HOME + "personal"
 INBOX = HOME + "im"
 NICK = '[class*="user-order-container--"] a [class*="nick--"]'
 
+# A regular signed-in browser may show the very same inbox. Mark only the
+# temporary tab selected by the operator. The hint never covers an input target.
+_TAB_HINT = """slot => {
+    if (location.origin !== 'https://www.goofish.com' || !/^\\/im\\/?$/.test(location.pathname)) return
+    const label = '鱼伴 · 会话 ' + slot
+    if (!document.title.startsWith(label)) document.title = label + ' | ' + document.title
+    const id = 'yuban-inbox-hint'
+    document.getElementById(id)?.remove()
+    const hint = document.createElement('div')
+    hint.id = id
+    hint.textContent = label + '　请在这个标签页选择聊天'
+    hint.style.cssText = 'position:fixed;inset:8px auto auto 50%;transform:translateX(-50%);' +
+        'background:#006b57;color:white;padding:7px 16px;border-radius:7px;font:14px/20px sans-serif;' +
+        'z-index:2147483646;pointer-events:none;white-space:nowrap'
+    document.body.append(hint)
+    setTimeout(() => hint.remove(), 15000)
+}"""
+
 
 def _installed():
     if sys.platform == "win32":
@@ -115,6 +133,10 @@ async def open_browser():
         raise
 
 
+class ProfileUnavailable(Exception):
+    """The profile refresh failed before a new identity could be established."""
+
+
 class Session:
     def __init__(self, engine, browser, page):
         self.engine, self.browser, self.page = engine, browser, page
@@ -137,7 +159,11 @@ class Session:
         if fresh or (self.last_check and time.monotonic() - self.last_check >= 300):
             if page.url != PROFILE:
                 return "checking", "", ""
-            await page.reload(wait_until="domcontentloaded", timeout=14000)
+            from playwright.async_api import Error as BrowserError
+            try:
+                await page.reload(wait_until="domcontentloaded", timeout=14000)
+            except BrowserError:
+                raise ProfileUnavailable from None
             if page.url != PROFILE:
                 return "checking", "", ""
             # Discard the previous DOM on every user-initiated action. Give the
@@ -183,7 +209,7 @@ class Session:
         digest = hashlib.sha256((nick + "\0" + avatar_path).encode()).hexdigest()
         return "identified", "profile:" + digest, nick
 
-    async def messages(self, slot=1):
+    async def messages(self, slot=1, *, background=False):
         if type(slot) is not int or slot not in (1, 2, 3):
             raise ValueError("Unknown inbox slot")
         page = self.inboxes.get(slot)
@@ -200,7 +226,11 @@ class Session:
                     await page.close()
                 raise
             self.inboxes[slot] = page
-        await page.bring_to_front()
+        if not background:
+            await page.bring_to_front()
+        # Cosmetic only. Never depend on a title or marker for identity.
+        with suppress(Exception):
+            await asyncio.wait_for(page.evaluate(_TAB_HINT, slot), 1)
         return page
 
     async def close(self):

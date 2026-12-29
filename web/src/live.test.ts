@@ -45,6 +45,7 @@ function setup(){
 }
 async function load(state:LiveState,rules=[rule]){
   const panel=setup()
+  panel.slot.value=state.slot??1
   api.request.mockResolvedValueOnce({rules}).mockResolvedValueOnce(state)
   panel.reload()
   await vi.advanceTimersByTimeAsync(0)
@@ -344,5 +345,396 @@ describe('同档案多个官网会话',()=>{
     expect(vi.getTimerCount()).toBe(1)
     panel.scope.stop()
     expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe('新会话发现',()=>{
+  const item={id:'ticket',slot:1 as const,position:3,unread:2,age_seconds:4,fresh:true}
+  const off={enabled:false,status:'off' as const,age_seconds:null,items:[],hint:'',picked_seconds:[0,0,0]}
+  const ready={...off,enabled:true,status:'ready' as const,age_seconds:1,items:[item]}
+  const empty={...idle,continuous:false,discovery:off}
+  const found={...empty,discovery:ready}
+  const picked={...empty,discovery:{...ready,items:[],picked_seconds:[0,120,0]}}
+  const body={account_version:2,session:'login',slot:2,token:'',rev:0}
+
+  it('发现需已打开标签和明确确认，未保存商品也可使用，操作不发送消息',async()=>{
+    const panel=await load(multi(2,empty,{},false),[])
+    await panel.act('discover')
+    expect(api.ask).not.toHaveBeenCalled()
+    api.request.mockResolvedValueOnce(multi(2,empty,{1:idle},false))
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(panel.can.value).toMatchObject({discover:true,undiscover:false,pick:false,watch:false})
+    api.ask.mockResolvedValueOnce(false)
+    await panel.act('discover')
+    expect(api.ask.mock.calls[0][0]).toContain('工作台登录过期')
+    expect(api.request).toHaveBeenCalledTimes(3)
+    api.request.mockResolvedValueOnce(multi(2,found,{1:idle},false))
+    await panel.act('discover')
+    expect(api.request).toHaveBeenLastCalledWith('/live/a/discover',body)
+    expect(panel.can.value).toMatchObject({discover:false,undiscover:true,pick:true,watch:false,send:false,auto:false})
+    api.request.mockResolvedValueOnce(multi(2,empty,{1:idle},false))
+    await panel.act('undiscover')
+    expect(api.request).toHaveBeenLastCalledWith('/live/a/undiscover',body)
+    expect(panel.discovery.value?.items).toEqual([])
+    expect(api.ask).toHaveBeenCalledTimes(2)
+  })
+  it('在空闲会话确认打开未读，提交票据后须再次核对及确认监听，不能自动发送',async()=>{
+    const panel=await load(multi(2,found,{1:active},false))
+    await panel.act('pick','missing')
+    expect(api.ask).not.toHaveBeenCalled()
+    api.request.mockResolvedValueOnce(multi(2,picked,{1:active}))
+    await panel.act('pick',item.id)
+    expect(api.request).toHaveBeenLastCalledWith('/live/a/pick',{...body,candidate:item.id})
+    const prompt=api.ask.mock.calls[0][0]
+    for(const line of ['官网标签 1','第 3 行','会话 2','变成已读'])expect(prompt).toContain(line)
+    expect(prompt).not.toContain(item.id)
+    expect(panel.picked.value).toBe(120)
+    expect(panel.can.value).toMatchObject({watch:true,pick:false,send:false,auto:false})
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(panel.picked.value).toBe(119)
+    expect(autoReplies.has('a')).toBe(true)
+    api.request.mockResolvedValueOnce(multi(2,{...proposal,discovery:ready},{1:active}))
+    await panel.act('watch')
+    expect(api.ask.mock.calls[1][0]).toContain('最后一条文字咨询')
+    expect(api.request).toHaveBeenLastCalledWith('/live/a/watch',{...body,product_id:'bag',version:3,qty:1,delay_seconds:0})
+    expect(panel.picked.value).toBe(0)
+    expect(panel.can.value).toMatchObject({pick:false,send:true})
+    expect(api.request).toHaveBeenCalledTimes(4)
+  })
+  it('过期、重试、会话正在监听时禁止选择未读，旧弹窗不能打开已变更的候选',async()=>{
+    const panel=await load(multi(2,found))
+    for(const state of [{...found,discovery:{...ready,items:[{...item,position:1}]}},
+      {...found,discovery:{...ready,items:[]}},{...found,discovery:{...ready,status:'retry' as const}},
+      {...proposal,discovery:ready},{...lost,discovery:ready}]){
+      const answer=deferred<boolean>()
+      api.ask.mockReturnValueOnce(answer.promise)
+      const action=panel.act('pick',item.id)
+      api.request.mockResolvedValueOnce(multi(2,state))
+      await vi.advanceTimersByTimeAsync(1500)
+      answer.resolve(true)
+      await action
+      expect(panel.feedback.value).toContain('已取消')
+      if(state.discovery.items[0]?.position!==1)expect(panel.can.value.pick).toBe(false)
+      api.request.mockResolvedValueOnce(multi(2,found))
+      await vi.advanceTimersByTimeAsync(1500)
+    }
+    expect(api.request.mock.calls.every(([path])=>!path.endsWith('/pick'))).toBe(true)
+  })
+  it('关闭发现会解除待带入状态，已打开的监听确认框失效',async()=>{
+    const panel=await load(multi(2,picked))
+    const answer=deferred<boolean>()
+    api.ask.mockReturnValueOnce(answer.promise)
+    const action=panel.act('watch')
+    api.request.mockResolvedValueOnce(multi(2,empty))
+    await vi.advanceTimersByTimeAsync(1500)
+    answer.resolve(true)
+    await action
+    expect(panel.feedback.value).toContain('已取消')
+    expect(panel.picked.value).toBe(0)
+    expect(api.request).toHaveBeenCalledTimes(3)
+  })
+  it('刷新出现重复候选编号时立即隐藏列表和旧草稿，仍可接管或停止',async()=>{
+    const panel=await load(multi(2,{...proposal,discovery:ready}))
+    const duplicate={...ready,items:[item,{...item,position:4}]}
+    api.request.mockResolvedValueOnce(multi(2,{...proposal,discovery:duplicate}))
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(panel.readError.value).toBeTruthy()
+    expect(panel.discovery.value).toBeUndefined()
+    expect(panel.can.value).toMatchObject({send:false,pick:false,takeover:true,stop:true})
+  })
+  it('接管可中断待打开的未读会话，之后的回包不能恢复已取消的咨询',async()=>{
+    const panel=await load(multi(2,found))
+    const pending=deferred<LiveState>()
+    api.request.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(multi(2,found))
+    const action=panel.act('pick',item.id)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(panel.can.value.takeover_all).toBe(true)
+    await panel.act('takeover_all')
+    pending.resolve(multi(2,picked))
+    await action
+    expect(panel.picked.value).toBe(0)
+    expect(api.request).toHaveBeenLastCalledWith('/live/a/takeover_all',body)
+  })
+  it('切换档案时清空新会话与已选列表，迟到请求不会带回原候选',async()=>{
+    const panel=await load(multi(2,found))
+    const pending=deferred<LiveState>()
+    api.request.mockReturnValueOnce(pending.promise)
+    const action=panel.act('pick',item.id)
+    await vi.advanceTimersByTimeAsync(0)
+    api.request.mockResolvedValueOnce({rules:[]}).mockResolvedValueOnce(multi(1,empty))
+    panel.props.account.id='b'
+    expect(panel.discovery.value).toBeUndefined()
+    pending.resolve(multi(2,picked))
+    await action
+    await vi.advanceTimersByTimeAsync(0)
+    expect(panel.slot.value).toBe(1)
+    expect(panel.picked.value).toBe(0)
+    expect(panel.discovery.value).toEqual(off)
+    expect(api.request).toHaveBeenCalledWith('/live/b?slot=1')
+  })
+})
+
+describe('持续监听',()=>{
+  const enabled={...proposal,continuous:true,uptime_seconds:93617,heartbeat_seconds:1}
+  it('按会话显式选择持续监听，确认后台运行，无需客户端周期重开监听',async()=>{
+    const panel=await load(multi(1,{...idle,continuous:false}))
+    expect(panel.continuous.value).toBe(false)
+    panel.continuous.value=true
+    api.request.mockResolvedValueOnce(multi(2,{...idle,continuous:false}))
+    panel.switchSlot(2)
+    expect(panel.continuous.value).toBe(false)
+    await vi.advanceTimersByTimeAsync(0)
+    api.request.mockResolvedValueOnce(multi(1,{...idle,continuous:false}))
+    panel.switchSlot(1)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(panel.continuous.value).toBe(true)
+    api.request.mockResolvedValueOnce(multi(1,enabled))
+    await panel.act('watch')
+    expect(api.request).toHaveBeenLastCalledWith('/live/a/watch',{...target,slot:1,token:'',rev:0,product_id:'bag',
+      version:3,qty:1,delay_seconds:0,continuous:true})
+    expect(api.ask.mock.calls[0][0]).toContain('工作台登录过期')
+    api.request.mockResolvedValue(multi(1,enabled))
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(panel.elapsed.value).toBe(1)
+    expect(panel.state.value?.uptime_seconds).toBe(93617)
+    expect(api.request.mock.calls.filter(([path])=>path.endsWith('/watch'))).toHaveLength(1)
+    api.request.mockResolvedValueOnce(multi(1,{...active,continuous:true}))
+    await panel.act('auto')
+    expect(api.ask.mock.calls[1][0]).toContain('主动退出')
+    expect(api.request).toHaveBeenLastCalledWith('/live/a/auto',{...target,slot:1})
+    panel.scope.stop()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+  it('确认时改变监听模式必须重新核对，登录切换后持续选项清空',async()=>{
+    const panel=await load(multi(1,{...idle,continuous:false}))
+    const answer=deferred<boolean>()
+    api.ask.mockReturnValueOnce(answer.promise)
+    const action=panel.act('watch')
+    panel.continuous.value=true
+    answer.resolve(true)
+    await action
+    expect(api.request).toHaveBeenCalledTimes(2)
+    expect(panel.feedback.value).toContain('已取消')
+    api.request.mockResolvedValueOnce({rules:[]}).mockResolvedValueOnce(multi(1,idle))
+    panel.props.session='new'
+    expect(panel.continuous.value).toBe(false)
+  })
+  it('重试或冷却中禁止发送，保留接管和停止，倒计时结束需等待服务端核实',async()=>{
+    const panel=await load(multi(1,{...enabled,retry_seconds:1}))
+    expect(panel.can.value).toMatchObject({send:false,auto:false,takeover:true,stop:true})
+    api.request.mockResolvedValueOnce(multi(1,{...human,continuous:true,retry_seconds:1}))
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(panel.can.value).toMatchObject({resume:false,auto:false,stop:true})
+    api.request.mockResolvedValueOnce(multi(1,{...human,continuous:true,cooldown_seconds:1}))
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(panel.can.value).toMatchObject({resume:true,auto:false,send:false,stop:true})
+    api.request.mockResolvedValueOnce(multi(1,enabled))
+    await vi.advanceTimersByTimeAsync(500)
+    expect(panel.can.value).toMatchObject({send:true,auto:true})
+    expect(api.ask).not.toHaveBeenCalled()
+  })
+})
+
+describe('本次登录窗口的新客接待',()=>{
+  const off={enabled:false,revision:0,delay_seconds:8,entries:[],waiting:0,oldest_seconds:0,opened:0,review:0,hint:''}
+  const entry={product_id:'bag',version:3,mode:'auto' as const,clarify:true}
+  const running={...off,enabled:true,revision:1,entries:[entry],waiting:2,oldest_seconds:6,opened:1,review:1}
+  const ready=multi(1,{...idle,reception:off})
+  const receiving=multi(1,{...idle,reception:running})
+  const link={product_id:'bag',version:3,provider_item:'123',mapping_version:2}
+  const base={...target,slot:1,token:'',rev:0}
+  function catalog(links=[link],rules=[rule]){
+    api.request.mockResolvedValueOnce(links).mockResolvedValueOnce({rules,shared:{revision:1,stale:false}})
+  }
+  async function setupEditor(){
+    const panel=await load(ready)
+    catalog()
+    await panel.reception.open()
+    return panel
+  }
+  it('默认人工，关联缺失、版本不符、规则失效或外部已回复时禁止自动发送',async()=>{
+    const panel=await setupEditor()
+    expect(panel.reception.rows[0].mode).toBe('manual')
+    expect(panel.can.value.reception).toBe(false)
+    const catalogs=[
+      {links:[],rules:[rule]},
+      {links:[{...link,version:1}],rules:[rule]},
+      {links:[link],rules:[]},
+      {links:[link],rules:[{...rule,stale:true}]},
+      {links:[link],rules:[{...rule,enabled:true}]}
+    ]
+    for(const source of catalogs){
+      catalog(source.links,source.rules)
+      await panel.reception.open()
+      panel.reception.rows[0].mode='auto'
+      expect(panel.can.value.reception).toBe(false)
+      await panel.act('reception')
+    }
+    expect(api.ask).not.toHaveBeenCalled()
+    panel.reception.rows[0].mode='draft'
+    expect(panel.can.value.reception).toBe(true)
+    for(const delay of ['','-1','1.5','31','0x3']){
+      panel.reception.delay=delay
+      expect(panel.can.value.reception).toBe(false)
+    }
+    panel.reception.delay='30'
+    expect(panel.can.value.reception).toBe(true)
+    api.request.mockResolvedValueOnce(multi(1,{...idle,reception:off},{},false))
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(panel.can.value.reception).toBe(false)
+  })
+  it('同商品只要有规格未允许追问便提示交人工，未选择的规格不会提交',async()=>{
+    const panel=await load(ready)
+    const duplicate={...rule,product_id:'blue'}
+    api.request.mockResolvedValueOnce({rules:[rule,duplicate]})
+    panel.props.products.push({...product,id:'blue',variant:'蓝色小号'})
+    await vi.advanceTimersByTimeAsync(0)
+    catalog([link,{...link,product_id:'blue'}],[rule,duplicate])
+    await panel.reception.open()
+    const [first,second]=panel.reception.rows
+    first.mode='auto'
+    first.clarify=true
+    expect(panel.reception.incomplete).toBe(true)
+    expect(panel.reception.payload?.entries).toEqual([entry])
+    second.mode='auto'
+    second.clarify=true
+    expect(panel.reception.incomplete).toBe(false)
+    second.mode='draft'
+    expect(panel.reception.incomplete).toBe(true)
+    expect(panel.reception.payload?.entries[1]).toMatchObject({mode:'draft',clarify:false})
+  })
+  it('开启前明确告知已读、实发及登录范围，核对后仅传规格、模式、延迟与版本',async()=>{
+    const panel=await setupEditor()
+    panel.reception.rows[0].mode='auto'
+    panel.reception.rows[0].clarify=true
+    expect(panel.can.value.reception).toBe(true)
+    api.ask.mockResolvedValueOnce(false)
+    await panel.act('reception')
+    for(const word of ['本次登录窗口','已读','真实买家','自动追问一次','登录过期',product.variant])
+      expect(api.ask.mock.calls[0][0]).toContain(word)
+    expect(api.request.mock.calls.some(([path])=>path.endsWith('/reception'))).toBe(false)
+    catalog()
+    api.request.mockResolvedValueOnce(receiving)
+    await panel.act('reception')
+    expect(api.request).toHaveBeenLastCalledWith('/live/a/reception',{
+      ...base,reception:{revision:0,delay_seconds:8,entries:[entry]}})
+    expect(panel.reception.editing).toBe(false)
+    expect(autoReplies.get('a')).toBe(account.name)
+    expect(panel.can.value).toMatchObject({takeover_all:true,unreception:true,undiscover:false,pick:false})
+    catalog()
+    await panel.reception.open()
+    expect(panel.reception.rows[0]).toMatchObject(entry)
+    panel.reception.rows[0].mode='draft'
+    catalog()
+    api.request.mockResolvedValueOnce(multi(1,{...idle,reception:{...running,revision:2,
+      entries:[{...entry,mode:'draft',clarify:false}]}}))
+    await panel.act('reception')
+    expect(api.request).toHaveBeenLastCalledWith('/live/a/reception',{
+      ...base,reception:{revision:1,delay_seconds:8,entries:[{...entry,mode:'draft',clarify:false}]}})
+    expect(autoReplies.has('a')).toBe(false)
+    expect(panel.can.value.takeover_all).toBe(true)
+    api.request.mockResolvedValueOnce(multi(1,{...idle,reception:{...off,revision:3}}))
+    await panel.act('unreception')
+    expect(api.request).toHaveBeenLastCalledWith('/live/a/unreception',{
+      ...base,reception:{revision:2,delay_seconds:0,entries:[]}})
+    expect(panel.can.value.unreception).toBe(false)
+  })
+  it('关联或规则变更撤销刚确认的接待，重读后仍默认人工',async()=>{
+    const panel=await setupEditor()
+    for(const source of [{links:[{...link,mapping_version:8}],rules:[rule]},
+      {links:[link],rules:[{...rule,revision:3}]}]){
+      panel.reception.rows[0].mode='auto'
+      catalog(source.links,source.rules)
+      await panel.act('reception')
+      expect(panel.reception.error).toContain('已变化')
+      expect(panel.can.value.reception).toBe(false)
+      expect(api.request.mock.calls.some(([path])=>path.endsWith('/reception'))).toBe(false)
+      catalog()
+      await panel.reception.open()
+      expect(panel.reception.rows[0].mode).toBe('manual')
+    }
+  })
+  it('切换登录窗口会废弃旧设置，延迟到达的商品列表不能恢复它',async()=>{
+    const panel=await load(ready)
+    const late=deferred<typeof link[]>()
+    api.request.mockReturnValueOnce(late.promise).mockResolvedValueOnce({rules:[rule]})
+    const opening=panel.reception.open()
+    api.request.mockResolvedValueOnce({rules:[rule]}).mockResolvedValueOnce(ready)
+    panel.props.session='new'
+    late.resolve([link])
+    await opening
+    expect(panel.reception.rows).toEqual([])
+    expect(panel.reception.editing).toBe(false)
+    expect(panel.can.value.reception).toBe(false)
+  })
+  it('确认期间全部接管可取消开启',async()=>{
+    const panel=await setupEditor()
+    panel.reception.rows[0].mode='auto'
+    const ask=deferred<boolean>()
+    api.ask.mockReturnValueOnce(ask.promise)
+    const pending=panel.act('reception')
+    expect(panel.can.value.takeover_all).toBe(true)
+    api.request.mockResolvedValueOnce(ready)
+    await panel.act('takeover_all')
+    ask.resolve(true)
+    await pending
+    expect(api.request).toHaveBeenLastCalledWith('/live/a/takeover_all',base)
+    expect(panel.reception.editing).toBe(false)
+    expect(panel.reception.status?.enabled).toBe(false)
+  })
+  it('接待配置已由其他工作台变更时旧确认自动作废',async()=>{
+    const panel=await setupEditor()
+    panel.reception.rows[0].mode='auto'
+    const answer=deferred<boolean>()
+    api.ask.mockReturnValueOnce(answer.promise)
+    const enabling=panel.act('reception')
+    api.request.mockResolvedValueOnce(multi(1,{...idle,reception:{...off,revision:1}}))
+    await vi.advanceTimersByTimeAsync(1500)
+    answer.resolve(true)
+    await enabling
+    expect(api.request.mock.calls.every(([path])=>!path.endsWith('/reception'))).toBe(true)
+    expect(panel.feedback.value).toContain('已取消')
+    expect(panel.reception.editing).toBe(false)
+  })
+  it('全部接管可抢占已提交的开启请求，迟到响应不会恢复接待',async()=>{
+    const panel=await setupEditor()
+    panel.reception.rows[0].mode='auto'
+    const delayed=deferred<LiveState>()
+    catalog()
+    api.request.mockReturnValueOnce(delayed.promise)
+      .mockResolvedValueOnce(multi(1,{...idle,reception:{...off,revision:2}}))
+    const enabling=panel.act('reception')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(panel.sending.value).toBe('reception')
+    expect(autoReplies.has('a')).toBe(true)
+    await panel.act('takeover_all')
+    delayed.resolve(receiving)
+    await enabling
+    expect(panel.reception.status).toMatchObject({enabled:false,revision:2})
+    expect(autoReplies.has('a')).toBe(false)
+  })
+  it('异常的接待授权信息不会清空提醒，仍可全部接管',async()=>{
+    const panel=await load(receiving)
+    api.request.mockResolvedValueOnce(multi(1,{...idle,reception:{...running,entries:[]}}))
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(panel.readError.value).toBeTruthy()
+    expect(panel.reception.status).toBeUndefined()
+    expect(panel.can.value).toMatchObject({takeover_all:true,reception:false,send:false})
+    expect(autoReplies.has('a')).toBe(true)
+  })
+  it('托管只能确认发送单条建议，转人工后不能直接恢复；未确定规格也可接管或停止',async()=>{
+    const managed={...proposal,reception:running,managed:true,can_auto:false,can_send:true}
+    const panel=await load(multi(1,managed))
+    expect(panel.can.value).toMatchObject({auto:false,send:true,takeover:true,stop:true})
+    api.request.mockResolvedValueOnce(multi(1,{...managed,can_send:false}))
+    await panel.act('send')
+    expect(api.request).toHaveBeenLastCalledWith('/live/a/send',{...target,slot:1})
+    expect(panel.can.value.send).toBe(false)
+    api.request.mockResolvedValueOnce(multi(1,{...managed,...active,product_id:'',can_send:false}))
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(panel.can.value).toMatchObject({auto:false,send:false,takeover:true,stop:true})
+    api.request.mockResolvedValueOnce(multi(1,{...managed,...human,can_send:false}))
+    await panel.act('takeover')
+    expect(panel.can.value).toMatchObject({resume:false,auto:false,stop:true})
   })
 })

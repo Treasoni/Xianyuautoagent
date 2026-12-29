@@ -103,7 +103,13 @@ def save(conn, product: dict, delivery_text: str, codes: list[str], auto_deliver
             db.problem("请先导入可用兑换码。", 422)
 
 
-def reserve(conn, product: dict, order_key: str, qty: int, reason: str) -> dict:
+def remaining(conn, product: dict) -> int:
+    allocated = conn.execute("""SELECT COALESCE(SUM(qty),0) FROM duty_deliveries
+                                WHERE product_id=? AND status<>'review'""", (product["id"],)).fetchone()[0]
+    return max(0, product["stock"] - allocated)
+
+
+def reserve(conn, product: dict, order_key: str, qty: int, reason: str, *, channel=False) -> dict:
     """Caller verifies the order and passes its stable, seller-scoped digest."""
     if not order_key or type(qty) is not int or qty < 1:
         db.problem("缺少有效的订单标识或数量。", 422)
@@ -117,9 +123,7 @@ def reserve(conn, product: dict, order_key: str, qty: int, reason: str) -> dict:
 
     key, kind = product["id"], product["delivery"]
     if not reason:
-        allocated = conn.execute("""SELECT COALESCE(SUM(qty),0) FROM duty_deliveries
-                                    WHERE product_id=? AND status<>'review'""", (key,)).fetchone()[0]
-        if allocated + qty > product["stock"]:
+        if qty > remaining(conn, product):
             reason = "本地规格剩余数量不足，请人工核对。"
         elif kind == "text":
             row = conn.execute("SELECT content FROM duty_texts WHERE product_id=?", (key,)).fetchone()
@@ -137,6 +141,9 @@ def reserve(conn, product: dict, order_key: str, qty: int, reason: str) -> dict:
                 # Detach spent fingerprints so deleting the SKU only removes unused cards.
                 conn.executemany("UPDATE duty_cards SET product_id=NULL,content=NULL WHERE digest=?",
                                  ((digest,) for digest, _ in cards))
+        elif channel and kind in ("parcel", "service", "api"):
+            # The specialized adapter owns shipping, provider calls or work orders.
+            contents = []
         else:
             reason = "该交付方式需人工处理。"
 

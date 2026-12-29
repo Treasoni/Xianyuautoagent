@@ -2,6 +2,7 @@
 import {computed,nextTick,onBeforeUnmount,onMounted,ref,shallowRef,watch} from 'vue'
 import {Headset,MessageSquareText,PackageCheck,Plus,RefreshCw,RotateCcw,Send,Trash2} from 'lucide-vue-next'
 import type {Account,Product} from './assist'
+import FulfillmentPanel from './FulfillmentPanel.vue'
 import {privateInquiry,templates} from './advice'
 import {money} from './model'
 import {ask,request,state,success,timestamp} from './store'
@@ -319,6 +320,8 @@ async function handoff(session:Session){
         <button class="text" :disabled="!!operation" @click="restore">放弃草稿并载入</button>
       </div>
       <div v-else-if="rule?.stale" class="warning" role="status">原规则已失效，请核对商品和交付设置后重新保存。</div>
+      <FulfillmentPanel :key="source" :product="product" :account="account" :rule="rule"
+        :ready="data.delivery_ready" :active="active" :unavailable="unavailable||!!operation" :edited="dirty"/>
       <div class="columns">
         <form class="card padded stack compact" autocomplete="off" @submit.prevent="save">
           <fieldset :disabled="!!operation||unavailable" class="stack compact">
@@ -358,7 +361,7 @@ async function handoff(session:Session){
               <label class="check"><input type="checkbox" data-testid="duty-enabled" v-model="form.enabled" :disabled="!data.ready&&!form.enabled">自动回复</label>
               <label class="check"><input type="checkbox" data-testid="duty-auto-delivery" v-model="form.auto_delivery" :disabled="(!data.delivery_ready||!deliverable)&&!form.auto_delivery">自动交付</label>
             </div>
-            <small v-if="!deliverable">仅数字资料和卡密券码支持自动交付。此规格可设置回复和议价。</small>
+            <small v-if="!deliverable">旧版自动交付只支持数字资料和卡密券码。其他交付方式请使用上方「订单改价与分件交付」。</small>
             <template v-else>
               <label v-if="kind==='text'">交付文字 · {{rule?.has_text?'已保存':'未设置'}}
                 <textarea v-model="content" data-testid="duty-delivery-text" rows="2" spellcheck="false" maxlength="500" placeholder="最多 500 字，留空保留原文"/>

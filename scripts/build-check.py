@@ -61,7 +61,8 @@ def check_package(archive):
     docs = {'Yuban/README.md': ROOT/'README.md',
             'Yuban/QuickStart.txt': ROOT/'docs/assist-guide.md',
             **{'Yuban/docs/'+f: ROOT/'docs'/f for f in (
-                'assist-guide.md', 'personal-seller.md', 'reconcile.md', 'vault.md', 'duty.md', 'login.md', 'live.md')}}
+                'assist-guide.md', 'personal-seller.md', 'reconcile.md', 'vault.md', 'duty.md', 'login.md',
+                'live.md', 'reception.md', 'fulfillment.md')}}
     driver = playwright_manifest()
     required = set(docs) | {'Yuban/Yuban.exe', INTERNAL+'web/dist/index.html'}
     required.update(INTERNAL + name for name in driver)

@@ -17,7 +17,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Request
 from pydantic import Field, TypeAdapter
 
-from . import assist, db, duty_match, duty_rules, duty_stock, live_reply, readonly
+from . import assist, db, duty_match, duty_rules, duty_stock, fulfillment, live_reply, readonly
 
 router = APIRouter()
 SCHEMA = """
@@ -61,7 +61,7 @@ SESSION_SECONDS = 30 * 60
 
 def init(root: Path):
     with closing(sqlite3.connect(root / "assist.db")) as conn:
-        conn.executescript(SCHEMA + "\n" + duty_stock.SCHEMA)
+        conn.executescript(SCHEMA + "\n" + duty_stock.SCHEMA + "\n" + fulfillment.SCHEMA)
 
 
 def _env(account_id, payment):
@@ -82,8 +82,8 @@ def _credential(account_id, payment):
 
 def authenticate(request: Request):
     """Authenticate before parsing the request. Browser sessions never qualify."""
-    path = re.fullmatch(r"/api/bridge/([a-f0-9]{32})/(messages|reply-ack|takeover|orders|delivery-ack|catalog)",
-                        request.url.path)
+    path = re.fullmatch(r"/api/bridge/([a-f0-9]{32})/(messages|reply-ack|takeover|orders|delivery-ack|catalog|"
+                        r"trade-catalog|trade-check|trade-status|trade-ack)", request.url.path)
     if (not path or request.method != "POST" or not request.client
             or request.client.host not in {"127.0.0.1", "::1"}
             or any(h in request.headers for h in ("origin", "cookie", "sec-fetch-site", "forwarded", "x-forwarded-for"))
@@ -91,7 +91,8 @@ def authenticate(request: Request):
         return False
     account_id, operation = path.groups()
     for payment in (False, True):
-        if operation != "catalog" and payment != (operation in ("orders", "delivery-ack")):
+        pay_only = operation in ("orders", "delivery-ack") or operation.startswith("trade-")
+        if operation != "catalog" and payment != pay_only:
             continue
         key = _credential(account_id, payment)
         supplied = request.headers["authorization"]
@@ -508,6 +509,8 @@ def _review_order(product, data, session, now):
 def order(account_id: assist.Id, data: Order):
     with assist._tx(write=True) as conn:
         _, product, session = _resolve(conn, account_id, data, payment=True)
+        if db.one(conn, "SELECT 1 FROM fulfillment_tasks WHERE order_key=?", (_key(data.order_ref),)):
+            db.problem("该订单已进入分件流程，请查询原指令。", 409)
         now = int(time.time())
         if not -10 <= now - data.checked_at <= 60:
             db.problem("请由订单接入程序重新查询最新状态。", 409)
@@ -522,4 +525,82 @@ def order(account_id: assist.Id, data: Order):
 @router.post("/bridge/{account_id}/delivery-ack")
 def delivery_ack(account_id: assist.Id, data: Receipt):
     with assist._tx(write=True) as conn:
+        if db.one(conn, "SELECT 1 FROM fulfillment_tasks WHERE account_id=? AND delivery_id=?",
+                  (account_id, data.id)):
+            db.problem("请逐件核实交易回执。", 409)
         return duty_stock.ack(conn, account_id, data.id, data.ok)
+
+
+class TradeCheck(Order):
+    account_id: assist.Id
+    product_id: assist.Id
+    permit: assist.Id
+    provider_item: readonly.ChannelId
+    provider_product: readonly.ChannelId
+    provider_sku: readonly.ChannelId
+    operation: Literal["price", "delivery"]
+    capability: Literal["reprice", "text", "card", "api", "parcel", "service"]
+    due: readonly.CENT
+
+
+class TradeQuery(assist.Payload):
+    order_ref: Ref
+
+
+class TradeAck(TradeQuery):
+    id: assist.Id
+    checked_at: int
+    outcome: Literal["done", "failed", "unknown"]
+    result_total: readonly.CENT | None = None
+    reconciled: bool = False
+
+
+@router.get("/duty/fulfillment/{account_id}/{product_id}")
+def trade_panel(account_id: assist.Id, product_id: assist.Id):
+    with assist._tx() as conn:
+        return fulfillment.panel(conn, account_id, product_id)
+
+
+@router.post("/duty/fulfillment/settings")
+def trade_settings(data: fulfillment.Settings):
+    with assist._tx(write=True) as conn:
+        return fulfillment.configure(conn, data, bool(_credential(data.account_id, True)))
+
+
+@router.post("/duty/fulfillment/decision")
+def trade_decision(data: fulfillment.Decision):
+    with assist._tx(write=True) as conn:
+        return fulfillment.decide(conn, data)
+
+
+@router.post("/bridge/{account_id}/trade-catalog")
+def trade_catalog(account_id: assist.Id):
+    with assist._tx() as conn:
+        _active(conn, account_id)
+        return fulfillment.catalog(conn, account_id)
+
+
+@router.post("/bridge/{account_id}/trade-check")
+def trade_check(account_id: assist.Id, data: TradeCheck):
+    with assist._tx(write=True) as conn:
+        _active(conn, account_id)
+        thread = _key(data.thread)
+        session = db.one(conn, "SELECT * FROM duty_threads WHERE account_id=? AND thread_key=?",
+                         (account_id, thread))
+        history = _history(session, data, int(time.time()))
+        quote = history.get("total") if history else None
+        return fulfillment.inspect_order(conn, account_id, data, _key(data.order_ref), thread, session, quote)
+
+
+@router.post("/bridge/{account_id}/trade-status")
+def trade_status(account_id: assist.Id, data: TradeQuery):
+    with assist._tx() as conn:
+        assist._get_account(conn, account_id)
+        return fulfillment.query(conn, account_id, _key(data.order_ref))
+
+
+@router.post("/bridge/{account_id}/trade-ack")
+def trade_ack(account_id: assist.Id, data: TradeAck):
+    with assist._tx(write=True) as conn:
+        assist._get_account(conn, account_id)
+        return fulfillment.acknowledge(conn, account_id, _key(data.order_ref), data)
